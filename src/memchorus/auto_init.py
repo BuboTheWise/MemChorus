@@ -417,6 +417,45 @@ def _self_repair_launchers() -> None:
         print(f"[init] launcher self-repair skipped: {exc}", file=sys.stderr)
 
 
+def _ensure_collection_isolation(profile: str, dry_run: bool) -> None:
+    """Issue #340 — provisioning-time collection-id isolation.
+
+    A profile created by cloning an existing one inherits the source's
+    ChromaDB collection/segment UUIDs verbatim, so two profiles can end up
+    sharing a collection id (a data-isolation failure). At provisioning we
+    therefore check this profile's store against the rest of the fleet and
+    reassign any colliding ids to fresh UUIDs, so the profile is never
+    brought up sharing an id with an established one.
+
+    Best-effort by contract (like the shebang self-repair): a failure here
+    must never block the config-generation flow, and a missing/empty store
+    is a no-op.
+    """
+    try:
+        from memchorus.collection_isolation import ensure_profile_unique
+    except Exception as exc:  # noqa: BLE001 — isolation must never block init
+        print(f"[init] collection isolation skipped: {exc}", file=sys.stderr)
+        return
+    try:
+        result = ensure_profile_unique(profile, dry_run=dry_run)
+    except Exception as exc:  # noqa: BLE001
+        print(f"[warn] collection isolation skipped: {exc}", file=sys.stderr)
+        return
+    if result.error:
+        print(f"[warn] collection isolation: {result.error}", file=sys.stderr)
+        return
+    if not result.actions:
+        print("[init] collection isolation OK — "
+              f"{profile} holds unique collection ids")
+        return
+    prefix = "[dry-run] would " if dry_run else "[ok] "
+    print(
+        f"[init] collection isolation: {profile} shared "
+        f"{len(result.actions)} collection id(s) with the fleet — "
+        f"{prefix}reassigned {len(result.actions)} to fresh UUID(s)"
+    )
+
+
 def cli_main() -> int:
     """Entry point for the ``memchorus-init`` command."""
     import argparse
@@ -531,6 +570,13 @@ def cli_main() -> int:
             enable_plugin(profile=profile)
     else:
         print(generate_config(profile=profile, data_dir=args.data_dir))
+
+    # Issue #340 — ensure this profile's ChromaDB collection ids are unique
+    # against the rest of the fleet. A profile created by cloning inherits
+    # its source's collection/segment UUIDs verbatim, so without this it can
+    # come up sharing a collection id with an established profile
+    # (data-isolation failure). Best-effort: never blocks init.
+    _ensure_collection_isolation(profile, args.dry_run)
 
     return 0
 
