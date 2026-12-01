@@ -17,6 +17,10 @@ jobs:
   release:
     name: Build + publish ${{ github.ref_name }}
     runs-on: ubuntu-latest
+    env:
+      # Exposed at job scope (the secrets context is NOT allowed in a step-level
+      # `if:`), so the PyPI step can guard on it. Unset by default -> step skipped.
+      PYPI_TOKEN: ${{ secrets.PYPI_TOKEN }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -85,14 +89,13 @@ jobs:
           draft: false
           prerelease: false
           generate_release_notes: false
-          body_file: release_notes.md
+          body_path: release_notes.md
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Publish to PyPI (only when PYPI_TOKEN is configured)
-        if: ${{ secrets.PYPI_TOKEN != '' }}
+        if: ${{ env.PYPI_TOKEN != '' }}
         uses: pypa/gh-action-pypi-publish@release/v1
         with:
-          password: ${{ secrets.PYPI_TOKEN }}
-          files: dist/
+          password: ${{ env.PYPI_TOKEN }}
           skip-existing: true
