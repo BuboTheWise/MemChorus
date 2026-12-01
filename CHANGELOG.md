@@ -2,6 +2,37 @@
 
 All notable changes to MemChorus will be documented in this file.
 
+## [2.0.81] - 2026-11-30
+
+Release cut at master head `c62d8f4` closing the v2.0.70 → master release gap (Issue #342): every post-2.0.80 commit is now documented and shipped under one tag, with tag-push release automation in place.
+
+### Added
+- **Post-restore re-provisioning + session-start orientation (Issue #284 Issue B):** after a profile restore the provider re-provisions its sources on session start, and a session-start orientation pass reads the profile's orientation text from the profile home (config + palace resolved via `profile_home`, never a stale dev-checkout path).
+- **Cross-profile wing-isolation write guard (GH-#304 / GH-#307):** a named profile's MemPalace palace carries a detection + `logger.warning` guard at the `add_drawer` write boundary for foreign wings (detection only, never blocks), with `wing_orphans` surfacing orphaned wings (GH-#305 / GH-#318).
+- **MemPalaceMemorySource config-first palace root (GH-286):** the palace root now resolves config-first through the canonical `profile_home()` resolver instead of a hardcoded path.
+
+### Fixed
+- **Per-profile kg-path resolution (GH-#298 / #299 / #300):** `doctor fix --kg-path`, the doctor probe, and `recall --kg-path` all resolve the KG path per-profile through `profile_home`, removing the last dev-checkout absolute path from the read path.
+- **wing_map keys pinned with profile prefix (GH-297):** `wing_map` now keys by `wing_<name>` per profile and stores its path under `profile_home`, eliminating cross-profile key collisions.
+- **CLI shebang / Windows path / env handling (#306 / #308 / #309):** the console-script entry points use a portable shebang and Windows-safe path handling.
+- **sync_turn thread leak (GH-#311):** the per-turn worker thread is now joined on the sync path so long sessions no longer accumulate detached threads.
+- **recall-degrade contract (GH-#312):** recall failures now degrade loudly (explicit `degrade` reason + doctor probe E) rather than returning an empty result silently.
+- **search limit clamp (GH-#315 / GH-#326):** oversized or invalid `limit` values are clamped to the canonical bound instead of leaking through to the store.
+- **Pointer-key resolution + probe (GH-330 / #332, GH-331 / #333):** stored pointer entries resolve to a live target (or an explicit miss) and the probe reports which resolution path fired.
+- **hermes_home boundary (#334) + HOME isolation (GH-324):** the `hermes_home()` resolver and the test HOME sandbox enforce a single boundary so a profile's home is never double-nested or leaked into the dev tree.
+- **doctor interpreter pin (GH-323):** `doctor` resolves the interpreter for its probes through the active venv rather than the caller's `sys.executable`.
+- **bootstrap routing.source (GH-325):** auto-bootstrap records the `routing.source` it acted on so a later audit can tell which surface triggered provisioning.
+- **plugins.enabled boolean coercion (#335 / #344):** the `plugins.enabled` setting is coerced to a real bool (a string `"false"` no longer truthy-evaluates to enabled), with the contract documented.
+
+### Changed
+- **Removed the `pyproject` pin and the pytest `-n auto` xdist setting (Issue #343 / #345):** the suite now runs single-process and deterministic across Linux + Windows, with `test_surface_routing` and the bootstrap-routing suites pinned to run under the routing surface.
+- **Behavioral Enforcement Spec + Requirements (docs):** the per-dev-process behavioral enforcement spec and requirements are now in-repo reference docs.
+
+### Tests
+- New / extended suites for every fix above: state_migrate (GH-#313), wing_isolation + wing_orphans, pointer-key resolution + probe, hermes_home boundary, HOME isolation, recall-degrade, search-limit clamp, and plugins.enabled coercion, plus CI hermeticity fixes for Windows.
+
+Bumps `__version__` 2.0.80 → 2.0.81 (dual-digit patch per X.Y.ZZ convention; version-sync `__init__.py` / README / `setup.py` / `pyproject.toml` passes). Cuts the v2.0.81 tag and adds tag-push release automation (`.github/workflows/release.yml`) per Issue #342.
+
 ## [2.0.80] - 2026-11-10
 
 ### Added

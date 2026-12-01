@@ -1,0 +1,98 @@
+name: Release
+
+# Tag-push release automation (Issue #342): pushing a vX.Y.Z tag builds the
+# sdist + wheel, opens a GitHub Release seeded from the CHANGELOG entry for
+# that version, and uploads the artifacts. PyPI publish is best-effort and
+# only runs when a PYPI_TOKEN secret is configured.
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build + publish ${{ github.ref_name }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # full history so the tag + changelog resolve cleanly
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install build tooling
+        run: python -m pip install --upgrade pip build
+
+      - name: Build sdist + wheel
+        run: python -m build
+
+      - name: Verify built artifact carries the tag version
+        run: |
+          set -euo pipefail
+          VER="$(printf '%s' "${GITHUB_REF_NAME}" | sed 's/^v//')"
+          echo "Tag version: ${VER}"
+          ls -1 dist/
+          WHEEL="$(ls dist/*.whl)"
+          echo "Wheel: ${WHEEL}"
+          [[ "${WHEEL}" == *"${VER}"* ]] || { echo "FAIL: wheel filename does not contain ${VER}"; exit 1; }
+          # Cross-check the runtime __version__ string matches the tag (double-zero
+          # patch convention: the filename normalises to semver on install, but the
+          # runtime string must stay accurate). Regex read (not import) so no
+          # import-time side effects touch the runner's home (issue #269).
+          python - "$VER" <<'PY'
+          import re, sys, pathlib
+          ver = sys.argv[1]
+          src = pathlib.Path("src/memchorus/__init__.py").read_text(encoding="utf-8")
+          m = re.search(r'^__version__\s*=\s*["\']([^"\']+)["\']', src, re.M)
+          if not m:
+              raise SystemExit("could not find __version__ in src/memchorus/__init__.py")
+          assert m.group(1) == ver, f"runtime __version__={m.group(1)} != tag {ver}"
+          print(f"OK: runtime __version__ {m.group(1)} matches tag {ver}")
+          PY
+
+      - name: Extract changelog excerpt for this release
+        run: |
+          set -euo pipefail
+          VER="$(printf '%s' "${GITHUB_REF_NAME}" | sed 's/^v//')"
+          python - "$VER" <<'PY'
+          import re, sys, pathlib
+          ver = sys.argv[1]
+          text = pathlib.Path("CHANGELOG.md").read_text(encoding="utf-8")
+          pat = re.compile(r"^## \[" + re.escape(ver) + r"\].*?(?=^## \[|\Z)", re.M | re.S)
+          m = pat.search(text)
+          if not m:
+              raise SystemExit(f"no CHANGELOG entry for {ver} — add one before cutting the tag")
+          body = m.group(0).strip()
+          body += "\n\n_Published automatically from the `v" + ver + "` tag._"
+          pathlib.Path("release_notes.md").write_text(body, encoding="utf-8")
+          print(f"release notes: {len(body)} chars")
+          PY
+
+      - name: Create GitHub Release + upload artifacts
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/*.whl
+            dist/*.tar.gz
+          draft: false
+          prerelease: false
+          generate_release_notes: false
+          body_file: release_notes.md
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Publish to PyPI (only when PYPI_TOKEN is configured)
+        if: ${{ secrets.PYPI_TOKEN != '' }}
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          password: ${{ secrets.PYPI_TOKEN }}
+          files: dist/
+          skip-existing: true
