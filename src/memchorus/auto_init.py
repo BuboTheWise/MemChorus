@@ -25,7 +25,12 @@ from pathlib import Path
 from typing import List, Optional, Sequence, Tuple
 
 from memchorus import palace_path
-from memchorus.hermes_home import hermes_home, profile_home, profile_config_path
+from memchorus.hermes_home import (
+    active_profile_name,
+    hermes_home,
+    profile_home,
+    profile_config_path,
+)
 
 # ---------------------------------------------------------------------------
 # PyYAML guard — it is in core install_requires so this should never fire,
@@ -56,6 +61,39 @@ _WING_MAP_TEMPLATE: dict[str, list[str]] = {
     "MISTAKE": ["error_patterns", "debugging", "lessons"],
     "RESULT": ["outcomes", "deliverables"],
 }
+
+
+# ---------------------------------------------------------------------------
+# Profile resolution (issue #352)
+# ---------------------------------------------------------------------------
+
+def _effective_profile(explicit: Optional[str]) -> str:
+    """Resolve the profile the installer acts on (issue #352).
+
+    Precedence:
+
+    1. An explicit ``-p <name>`` / ``profile=`` argument — always wins.
+    2. ``$HERMES_KANBAN_PROFILE`` — the Kanban dispatcher's binding.
+    3. The active profile derived from ``$HERMES_HOME`` (falling back to
+       ``$HERMES_PROFILE``) via :func:`active_profile_name` — the
+       ``hermes -p <name>`` / agent-terminal case, where ``$HERMES_HOME`` is
+       already scoped to ``.../profiles/<name>`` and ``$HERMES_PROFILE`` is
+       usually not set.
+    4. ``"default"`` (handled inside :func:`active_profile_name`).
+
+    Before issue #352 this fell straight through to ``"default"`` in the
+    agent-terminal case: the config *file* correctly landed in the profile's
+    own home (``hermes_home()`` honours ``$HERMES_HOME``), but its ``data_dir``
+    resolved to the default profile's shared global palace
+    (``<base>/.mempalace/palace``) — so a bare ``memchorus-init`` inside a
+    profile-scoped shell gave that profile a cross-profile, shared palace.
+    """
+    if explicit:
+        return explicit
+    env = os.environ.get("HERMES_KANBAN_PROFILE", "").strip()
+    if env:
+        return env
+    return active_profile_name()
 
 
 # ---------------------------------------------------------------------------
@@ -90,8 +128,10 @@ def generate_config(profile: Optional[str] = None,
     Parameters
     ----------
     profile :
-        Agent/human slug (e.g. ``"my_agent"``). Falls back to
-        ``$HERMES_KANBAN_PROFILE`` env var, then ``"default"``.
+        Agent/human slug (e.g. ``"my_agent"``).  Resolution follows
+        :func:`_effective_profile`: explicit argument, then
+        ``$HERMES_KANBAN_PROFILE``, then the active profile derived from
+        ``$HERMES_HOME`` (issue #352), then ``"default"``.
     data_dir :
         Absolute path on disk where MemPalace stores its durable files.
         Defaults to ``~/.mempalace/<profile>``.
@@ -111,9 +151,7 @@ def generate_config(profile: Optional[str] = None,
     str
         YAML ready for ``Path.write_text()`` or CLI stdout emission.
     """
-    profile = (profile
-               or os.environ.get("HERMES_KANBAN_PROFILE")
-               or "default")
+    profile = _effective_profile(profile)
 
     # Issue #283 item 2 + wing_isolation convention: scope state per profile
     # inside that profile's home at ``.mempalace/palace`` (the per-profile
@@ -211,9 +249,29 @@ def write_config(profile: Optional[str] = None,
     Prints an ``[ok]`` or ``[warn]`` message to stdout/stderr so callers
     (CLI hooks, scripts) can inspect exit code alone for success/failure.
     """
-    profile = (profile
-               or os.environ.get("HERMES_KANBAN_PROFILE")
-               or "default")
+    profile = _effective_profile(profile)
+
+    # Issue #352 — validate the per-profile palace contract: a *named*
+    # profile whose data_dir lands on the default profile's canonical
+    # leaf writes into the shared global palace, i.e. a cross-profile
+    # collision.  The default path itself is now per-profile (see
+    # :func:`_effective_profile`), so this only fires for a deliberate
+    # ``data_dir=`` override — warn rather than block, since a shared
+    # data root is sometimes intentional (documented ``--data-dir`` use).
+    effective_data_dir = data_dir or str(profile_home(profile) / ".mempalace" / "palace")
+    effective_data_dir = (str(os.path.expanduser(effective_data_dir))
+                          if "~" in str(effective_data_dir)
+                          else str(effective_data_dir))
+    default_leaf = str(profile_home("default") / ".mempalace" / "palace")
+    if (profile != "default"
+            and Path(effective_data_dir).resolve() == Path(default_leaf).resolve()):
+        print(
+            f"[warn] profile '{profile}' data_dir {effective_data_dir} is the "
+            f"default profile's shared global palace — cross-profile "
+            f"collision (issue #352). Pass a per-profile --data-dir to "
+            f"opt in deliberately.",
+            file=sys.stderr,
+        )
 
     dst = _resolve_config_path(profile)
     if not dst.exists():
@@ -326,9 +384,7 @@ def enable_plugin(profile: Optional[str] = None) -> bool:
     Returns ``True`` if the file was modified, ``False`` if the plugin is
     already correctly enabled (idempotent, file left untouched).
     """
-    profile = (profile
-               or os.environ.get("HERMES_KANBAN_PROFILE")
-               or "default")
+    profile = _effective_profile(profile)
 
     cfg_path = _resolve_hermes_config(profile)
     if not cfg_path.exists():
@@ -472,7 +528,7 @@ def cli_main() -> int:
         """),
     )
     parser.add_argument("-p", "--profile", default=None,
-                        help="Agent/human profile slug (default from $HERMES_KANBAN_PROFILE or 'default')")  # noqa: E501
+                        help="Agent/human profile slug (default from $HERMES_KANBAN_PROFILE, then the active profile from $HERMES_HOME, then 'default')")  # noqa: E501
     parser.add_argument("-d", "--data-dir", default=None,
                         help=f"Absolute data directory (default: {{DEFAULT_DATA_DIR}}/<profile>)")  # noqa: E501
     parser.add_argument("--dry-run", action="store_true",
@@ -484,7 +540,7 @@ def cli_main() -> int:
                              "the canonical leaf (pair with -p <profile>; --dry-run to preview)")  # noqa: E501
 
     args = parser.parse_args()
-    profile = args.profile or os.environ.get("HERMES_KANBAN_PROFILE") or "default"
+    profile = _effective_profile(args.profile)
 
     # GH #306 — best-effort self-repair of console-script launchers whose
     # launch line names a nonexistent (doubled) interpreter path.  This runs

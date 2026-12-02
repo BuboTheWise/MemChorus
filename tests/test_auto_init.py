@@ -474,3 +474,91 @@ class TestEnablePluginValidation335:
             assert result is True
         finally:
             ai._resolve_hermes_config = orig_res
+
+
+# ---------------------------------------------------------------------------
+# Issue #352 — per-profile palace isolation at init time
+# ---------------------------------------------------------------------------
+
+class TestIssue352ProfileScopedShell:
+    """A bare ``memchorus-init`` inside a profile-scoped shell
+    (``$HERMES_HOME=.../profiles/<name>`` with ``$HERMES_PROFILE`` unset —
+    the standard agent-terminal layout) must resolve to *that* profile and
+    must not point it at the default profile's shared global palace."""
+
+    @staticmethod
+    def _setup_profile_home(tmp_path, name):
+        base = tmp_path / "home"
+        (base / "profiles" / name).mkdir(parents=True)
+        return base
+
+    @staticmethod
+    def _clear_profile_env(monkeypatch):
+        monkeypatch.delenv("HERMES_KANBAN_PROFILE", raising=False)
+        monkeypatch.delenv("HERMES_PROFILE", raising=False)
+
+    def test_generate_config_resolves_active_profile(self, tmp_path, monkeypatch):
+        base = self._setup_profile_home(tmp_path, "alpha")
+        monkeypatch.setenv("HERMES_HOME", str(base / "profiles" / "alpha"))
+        self._clear_profile_env(monkeypatch)
+        txt = generate_config()
+        leaf = str(base / "profiles" / "alpha" / ".mempalace" / "palace")
+        assert f"data_dir: {leaf}" in txt
+        assert "profile_name: alpha" in txt
+
+    def test_write_config_lands_in_active_profile_home(self, tmp_path, monkeypatch):
+        base = self._setup_profile_home(tmp_path, "alpha")
+        monkeypatch.setenv("HERMES_HOME", str(base / "profiles" / "alpha"))
+        self._clear_profile_env(monkeypatch)
+        dst = write_config()
+        assert dst == base / "profiles" / "alpha" / "memchorus.yaml"
+        txt = dst.read_text()
+        leaf = str(base / "profiles" / "alpha" / ".mempalace" / "palace")
+        assert f"data_dir: {leaf}" in txt
+        shared = str(base / ".mempalace" / "palace")
+        assert f"data_dir: {shared}" not in txt
+
+    def test_kanban_profile_env_wins_over_hermes_home(self, tmp_path, monkeypatch):
+        base = self._setup_profile_home(tmp_path, "alpha")
+        (base / "profiles" / "beta").mkdir(parents=True)
+        monkeypatch.setenv("HERMES_HOME", str(base / "profiles" / "alpha"))
+        monkeypatch.setenv("HERMES_KANBAN_PROFILE", "beta")
+        monkeypatch.delenv("HERMES_PROFILE", raising=False)
+        txt = generate_config()
+        assert "profile_name: beta" in txt
+        leaf = str(base / "profiles" / "beta" / ".mempalace" / "palace")
+        assert f"data_dir: {leaf}" in txt
+
+    def test_explicit_profile_wins_over_env(self, tmp_path, monkeypatch):
+        base = self._setup_profile_home(tmp_path, "alpha")
+        (base / "profiles" / "gamma").mkdir(parents=True)
+        monkeypatch.setenv("HERMES_HOME", str(base / "profiles" / "alpha"))
+        monkeypatch.setenv("HERMES_KANBAN_PROFILE", "beta")
+        monkeypatch.delenv("HERMES_PROFILE", raising=False)
+        txt = generate_config(profile="gamma")
+        assert "profile_name: gamma" in txt
+        leaf = str(base / "profiles" / "gamma" / ".mempalace" / "palace")
+        assert f"data_dir: {leaf}" in txt
+
+    def test_base_shell_still_resolves_default(self, tmp_path, monkeypatch):
+        base = tmp_path / "home"
+        base.mkdir()
+        monkeypatch.setenv("HERMES_HOME", str(base))
+        self._clear_profile_env(monkeypatch)
+        txt = generate_config()
+        leaf = str(base / ".mempalace" / "palace")
+        assert f"data_dir: {leaf}" in txt
+        assert "profile_name:" not in txt
+
+    def test_named_profile_pointing_at_shared_palace_warns(
+            self, tmp_path, monkeypatch, capsys):
+        # Deliberate override onto the default profile's canonical leaf —
+        # allowed, but must surface the cross-profile collision (issue #352).
+        base = self._setup_profile_home(tmp_path, "alpha")
+        monkeypatch.setenv("HERMES_HOME", str(base))
+        self._clear_profile_env(monkeypatch)
+        shared = str(base / ".mempalace" / "palace")
+        write_config(profile="alpha", data_dir=shared)
+        err = capsys.readouterr().err
+        assert "issue #352" in err
+        assert "cross-profile collision" in err
