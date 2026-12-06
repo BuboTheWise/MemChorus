@@ -23,7 +23,7 @@ Design (gen-2 contract — live card t_de823538 + TRIAGE-209-decision-memo §3/�
           (drawers in the configured ``settled_wings`` ∪ ``settled_rooms``
           whitelist) ÷ total.
       M3  closet health
-          ``mempalace_closets`` collection presence + the
+          ``memchorus_closets`` collection presence + the
           ``record_closet_query`` / ``record_bound_result`` counters from
           :mod:`memchorus.relevance_engine` (all-zero + missing collection
           means "structurally dead").
@@ -88,7 +88,8 @@ DEFAULT_SETTLED_ROOMS: Tuple[str, ...] = (
 WORKING_STATE_ROOMS: Tuple[str, ...] = ("working-state", "current-status", "tasks")
 
 # M3: the closets collection name (design memo §2 M3).
-CLOSETS_COLLECTION_NAME = "mempalace_closets"
+# Canonical memchorus_ prefix (issue #349).
+CLOSETS_COLLECTION_NAME = "memchorus_closets"
 
 
 class _CensusSource(Protocol):
@@ -128,7 +129,7 @@ class CorpusBalancer:
                           active-project slug.
         ``now`` — clock injection; default ``time.time``.
         ``closet_presence`` — optional callable returning True/False/None
-                          for whether ``mempalace_closets`` is present.
+                          for whether ``memchorus_closets`` is present.
                           ``None`` (unknown) is treated as "not measurable"
                           by the classifier and does NOT promote a WARN to
                           CRIT on its own.
@@ -225,7 +226,7 @@ class CorpusBalancer:
 
     @staticmethod
     def _default_closet_presence() -> Optional[bool]:
-        """Probe ``mempalace_closets`` existence.
+        """Probe ``memchorus_closets`` existence.
 
         Tries two candidate helper locations (the mempalace package and the
         memchorus in-tree patch site).  Returns ``True`` when any probe

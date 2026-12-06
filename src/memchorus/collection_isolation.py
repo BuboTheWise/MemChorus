@@ -36,7 +36,7 @@ Safety properties (mirrors :mod:`memchorus.wing_migrate`)
 Why reassigning a collection id is safe
 ---------------------------------------
 MemPalace resolves collections by **name inside a store**
-(``get_collection("mempalace_drawers")``), not by the uuid. The uuid is
+(``get_collection("memchorus_drawers")``), not by the uuid. The uuid is
 Chroma's internal identity and is only used for global uniqueness. So
 changing the uuid (and the internal references to it) inside a single store
 leaves every name-based code path working, while restoring cross-profile
@@ -144,6 +144,23 @@ def discover_stores() -> Dict[str, Path]:
     canonical path) so the census reports them as empty rather than erroring.
     """
     return {p: profile_store_path(p) for p in known_profile_names()}
+
+
+def legacy_global_stores() -> List[Path]:
+    """Well-known legacy mempalace global store roots (pre-per-profile isolation).
+
+    These are not profile stores, so :func:`discover_stores` does not include
+    them — but they are exactly where the legacy ``mempalace_*`` collection
+    names from issue #349 live (the shared global vector store from before
+    per-profile palace isolation).  Only roots that actually exist with a
+    ``chroma.sqlite3`` file are returned.
+    """
+    home = Path.home()
+    candidates = [
+        home / ".config" / "mempalace" / "palace",
+        home / ".mempalace" / "palace",
+    ]
+    return [c for c in candidates if c.is_dir() and (c / "chroma.sqlite3").is_file()]
 
 
 def _chroma_path(store: Path) -> Path:

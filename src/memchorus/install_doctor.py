@@ -1057,6 +1057,124 @@ def check_wing_orphans(strict: bool = False) -> CheckResult:
     )
 
 
+def check_collections(strict: bool = False) -> CheckResult:
+    """Validate all ChromaDB collections use the canonical memchorus_ prefix.
+
+    Scans every profile store discovered by :func:`memchorus.collection_isolation
+    .discover_stores`, reads the collections table via sqlite3, and reports
+    any collection that starts with a legacy prefix (mempalace_, mem_chorus_,
+    palace_, mem_) but is not the exempt ``metadatas`` system collection.
+
+    Status decision:
+      * No palace data / all collections prefixed correctly → PASS.
+      * Legacy prefix detected → FAIL (data must be migrated first).
+      * ``--strict`` (default for this check) → always FAIL on legacy.
+
+    Uses the same logic as the fix_collections migration script
+    (issue #349) for consistent detection.
+
+    Detection / observability only — never moves data.
+    """
+    import sqlite3
+
+    # Legacy prefixes that should map to memchorus_ (mirrors fix_collections)
+    LEGACY_PREFIXES = ("mempalace_", "mem_chorus_", "palace_", "mem_")
+    EXEMPT_NAMES = frozenset(["metadatas"])
+
+    def _is_legacy(name: str) -> bool:
+        if name in EXEMPT_NAMES:
+            return False
+        return any(name.startswith(p) for p in LEGACY_PREFIXES)
+
+    try:
+        from memchorus.collection_isolation import (
+            discover_stores,
+            legacy_global_stores,
+        )
+    except ImportError:
+        return CheckResult(
+            name="collections",
+            status=WARN,
+            message="collection_isolation module not importable — cannot scan",
+            hint="Update memchorus: pip install --upgrade memchorus",
+        )
+
+    stores = discover_stores()
+    # Legacy global stores are not profile stores, but they are where the
+    # legacy mempalace_* collection names live (issue #349).  Use a distinct
+    # key per store root — several can coexist (e.g. ~/.config/mempalace/palace
+    # and ~/.mempalace/palace) and a shared key would shadow all but one.
+    seen = {str(p) for p in stores.values() if p is not None}
+    home = Path.home()
+    for g in legacy_global_stores():
+        if str(g) in seen:
+            continue
+        try:
+            label = f"legacy-global (~/{g.relative_to(home)})"
+        except ValueError:
+            label = f"legacy-global ({g})"
+        stores[label] = g
+    profile_violations: List[Tuple[str, List[str]]] = []
+    unreadable_stores = 0
+
+    for profile_name, store_path in sorted(stores.items()):
+        if store_path is None:
+            continue
+        # Resolve paths that may be dirs with chroma.sqlite3 inside
+        if os.path.isdir(store_path):
+            inner = os.path.join(store_path, "chroma.sqlite3")
+            if os.path.isfile(inner):
+                store_path = inner
+        elif not os.path.isfile(store_path):
+            continue
+
+        try:
+            conn = sqlite3.connect(store_path)
+            cursor = conn.execute(
+                "SELECT name FROM collections WHERE name != 'metadatas' ORDER BY name"
+            )
+            collection_names = [row[0] for row in cursor.fetchall()]
+            conn.close()
+        except Exception:
+            # Not a valid Chroma DB (placeholder sqlite file — issue #358
+            # territory).  No collections exist to validate; store-integrity
+            # checks cover these.  Naming check skips them.
+            unreadable_stores += 1
+            continue
+
+        legacy = [n for n in collection_names if _is_legacy(n)]
+        if legacy:
+            profile_violations.append((profile_name, legacy))
+
+    if not profile_violations:
+        msg = "all collections use memchorus_ prefix — no legacy names"
+        if unreadable_stores:
+            msg += f" ({unreadable_stores} non-Chroma sqlite file(s) skipped — see store-integrity checks)"
+        return CheckResult(
+            name="collections",
+            status=PASS,
+            message=msg,
+        )
+
+    # Collect details for the message
+    details: List[str] = []
+    for pname, legacy_list in profile_violations:
+        details.append(f"'{pname}': {', '.join(legacy_list)}")
+
+    return CheckResult(
+        name="collections",
+        status=FAIL,
+        message=f"{len(profile_violations)} store(s) with legacy collection names:",
+        hint=(
+            "Run 'memchorus-fix-collections --dry-run' to preview, then "
+            "apply with 'memchorus-fix-collections' (no --dry-run). "
+            "Alternatively use 'memchorus-doctor --wing-migrate' for "
+            "wing-related reassignment.\n\n"
+            + "; ".join(details)
+        ),
+    )
+
+
 def _pointer_key_store_dirs() -> Tuple[List[Path], List[Path]]:
     """The store roots the fixed retrieve path (GH-330) consults.
 
@@ -3601,6 +3719,12 @@ def main(argv: Optional[List[str]] = None) -> int:
       * ``--repair [BIN_DIR]`` -> 0 when every present launcher is healthy or
         was repaired and re-verified, 1 when any launcher remains malformed,
         2 on bad arguments.
+      * ``--collections`` (issue #349) -> scan all profile stores for
+        collections that do NOT use the ``memchorus_`` prefix. LEGACY
+        prefixes (mempalace_, mem_chorus_, palace_, mem_) are reported as
+        FAIL; PASS when all collections are canonical. Detection only —
+        never moves data. The hint names ``memchorus-fix-collections``
+        as the migration path.
     """
     args = list(sys.argv[1:] if argv is None else argv)
     as_json = "--json" in args
@@ -3812,6 +3936,14 @@ def main(argv: Optional[List[str]] = None) -> int:
         else:
             _emit([check], as_json)
         return exit_code
+
+    # ------------------------------------------------------------------ #
+    # --collections — validate canonical memchorus_ prefix (issue #349)    #
+    # ------------------------------------------------------------------ #
+    if "--collections" in args:
+        results = [check_collections(strict=True)]
+        _emit(results, as_json)
+        return 1 if any(r.status == FAIL for r in results) else 0
 
     # ------------------------------------------------------------------ #
     # --deps-check / default install-health report                         #
