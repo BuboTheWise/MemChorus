@@ -80,6 +80,7 @@ memchorus-wing-migrate = "memchorus.wing_migrate:main"
 memchorus-collection-isolation = "memchorus.collection_isolation:main"
 memchorus-recalibrate = "memchorus.calibration_engine:main"
 memchorus-recall = "memchorus.recall_cli:main"
+memchorus-fix-collections = "memchorus.fix_collections:main"
 
 [project.entry-points."hermes_agent.plugins"]
 memchorus = "memchorus.hooks"
