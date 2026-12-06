@@ -473,6 +473,49 @@ def _self_repair_launchers() -> None:
         print(f"[init] launcher self-repair skipped: {exc}", file=sys.stderr)
 
 
+def _ensure_standard_collections(profile: str, dry_run: bool, data_dir: Optional[str]) -> None:
+    """#356 — ensure the full standard collection set exists for this profile.
+
+    A freshly-initialized profile previously only got the collections it had
+    already written to (created lazily on write).  Closet + unwritten writer
+    wings were absent (glaux was missing ``memchorus_closets`` /
+    ``memchorus_decisions``).  This provisions the standard set up front.
+
+    Best-effort: never blocks init.  If the mempalace Chroma backend is not
+    importable in the current interpreter (e.g. a venv that bundles memchorus
+    but not mempalace), we print a note + the expected set and exit cleanly so
+    the profile can be (re)provisioned under the mempalace MCP venv.
+    """
+    try:
+        from memchorus import auto_provision
+    except Exception as exc:  # pragma: no cover - import guard
+        print(f"[warn] auto_provision unavailable: {exc}", file=sys.stderr)
+        return
+
+    if dry_run:
+        print(f"[dry-run] would ensure standard collections: {auto_provision.expected_collections()}")
+        return
+
+    try:
+        ensured, counts, backend = auto_provision.ensure_standard_collections(
+            profile=profile, dry_run=False, data_dir=data_dir
+        )
+    except Exception as exc:
+        print(f"[warn] standard-collection provisioning skipped: {exc}", file=sys.stderr)
+        try:
+            print(f"[info] expected set: {auto_provision.expected_collections()}", file=sys.stderr)
+            print("[info] re-provision under the mempalace MCP venv: "
+                  "~/.hermes/tools/mempalace-mcp-venv/bin/memchorus-provision -p "
+                  f"{profile}", file=sys.stderr)
+        except Exception:
+            pass
+        return
+
+    for name in ensured:
+        print(f"[ok] ensured collection {name} (rows={counts.get(name)})")
+    print(f"[ok] standard collection set present ({len(ensured)} collections, backend={backend})")
+
+
 def _ensure_collection_isolation(profile: str, dry_run: bool) -> None:
     """Issue #340 — provisioning-time collection-id isolation.
 
@@ -626,6 +669,14 @@ def cli_main() -> int:
             enable_plugin(profile=profile)
     else:
         print(generate_config(profile=profile, data_dir=args.data_dir))
+
+    # Issue #356 — ensure the full standard collection set exists (drawers,
+    # closets, writer wings).  A fresh profile otherwise only gets the
+    # collections it has already written to (lazy creation on write), leaving
+    # closet / unwritten wings absent (glaux was missing memchorus_closets and
+    # memchorus_decisions).  Best-effort: never blocks init, and degrades to a
+    # note when the mempalace backend is not importable in this interpreter.
+    _ensure_standard_collections(profile, args.dry_run, args.data_dir)
 
     # Issue #340 — ensure this profile's ChromaDB collection ids are unique
     # against the rest of the fleet. A profile created by cloning inherits
