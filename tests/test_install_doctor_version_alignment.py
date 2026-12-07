@@ -193,19 +193,20 @@ class TestRunnerPresence:
         assert callable(check_version_alignment)
         assert callable(check_test_suite)
 
-    def test_check_count_is_14(self):
-        """run_checks() returns 14 results.
+    def test_check_count_is_15(self):
+        """run_checks() returns 15 results.
 
         Was 9 pre-#222, 10 post-#222 (version_alignment added), 11 after the
         earlier 2.0.x growth, 12 post-#286 (wing_isolation added, last),
-        13 post-#312 (inprocess_interpreter / probe E added), and 14 post-#305
-        (wing_orphans row-weighted census added, last).
+        13 post-#312 (inprocess_interpreter / probe E added), 14 post-#305
+        (wing_orphans row-weighted census added), and 15 post-#338
+        (embedding_count integrity census added).
         """
         from memchorus.install_doctor import run_checks
 
         results = run_checks()
-        assert len(results) == 14, (
-            f"Expected 14 checks, got {len(results)}. "
+        assert len(results) == 15, (
+            f"Expected 15 checks, got {len(results)}. "
             f"Names: {[r.name for r in results]}"
         )
 

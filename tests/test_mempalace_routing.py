@@ -85,6 +85,55 @@ class TestDefaultWingAssignment:
         src = self._source()
         assert src._resolve_wing("") == "memchorus_general"
 
+    # -- Issue #355: MISTAKE / RESULT route correctly via the profile-prefixed
+    #    wing_map shape that auto_init._build_wing_map() actually writes (GH-297)
+    #    -- the real per-profile configs, not just the bare defaults.
+
+    def test_profile_prefixed_mistake_result_route(self):
+        """The exact config shape on the box routes MISTAKE/RESULT to the right wings."""
+        routing = {
+            "source": "chroma",
+            "wing_map": {
+                "cthugha_MISTAKE": ["error_patterns", "debugging", "lessons"],
+                "cthugha_RESULT": ["outcomes", "deliverables"],
+            },
+        }
+        src = MemPalaceMemorySource(
+            config={
+                "skip_mcp": True,
+                "cache_dir": tempfile.mkdtemp(),
+                "profile_name": "cthugha",
+                "mempalace_routing": routing,
+            }
+        )
+        # MISTAKE → memchorus_learning (with LEARNING), RESULT → memchorus_general
+        assert src._resolve_wing("MISTAKE") == "memchorus_learning"
+        assert src._resolve_wing("RESULT") == "memchorus_general"
+
+    def test_profile_prefixed_all_four_categories_route(self):
+        """Every standard category resolves, including the two the issue adds."""
+        routing = {
+            "source": "chroma",
+            "wing_map": {
+                "glaux_DECISION": ["project", "design", "architecture"],
+                "glaux_LEARNING": ["session_meta", "patterns", "workflows"],
+                "glaux_MISTAKE": ["error_patterns", "debugging", "lessons"],
+                "glaux_RESULT": ["outcomes", "deliverables"],
+            },
+        }
+        src = MemPalaceMemorySource(
+            config={
+                "skip_mcp": True,
+                "cache_dir": tempfile.mkdtemp(),
+                "profile_name": "glaux",
+                "mempalace_routing": routing,
+            }
+        )
+        assert src._resolve_wing("DECISION") == "memchorus_decisions"
+        assert src._resolve_wing("LEARNING") == "memchorus_learning"
+        assert src._resolve_wing("MISTAKE") == "memchorus_learning"
+        assert src._resolve_wing("RESULT") == "memchorus_general"
+
 
 # =========================================================================== #
 #  SECTION 2 — Case-insensitive category lookup (AC-R3.2)                    #

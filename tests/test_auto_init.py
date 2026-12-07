@@ -8,12 +8,17 @@ import textwrap
 from pathlib import Path
 
 import pytest
+import yaml
 
 from memchorus.auto_init import (
     _build_wing_map,
     generate_config,
     write_config,
     enable_plugin,
+    STANDARD_CATEGORIES,
+    ensure_complete_wing_map,
+    heal_profile_wing_map,
+    wing_map_missing_standard,
 )
 
 
@@ -44,6 +49,168 @@ class TestBuildWingMap:
         # Second call should be unaffected (template never modified)
         w2 = _build_wing_map("x")
         assert len(w2["x_DECISION"]) == original_len
+
+
+# ---------------------------------------------------------------------------
+# Issue #355 — wing_map completeness (MISTAKE / RESULT wings on every profile)
+# ---------------------------------------------------------------------------
+
+class TestIssue355WingCompleteness:
+    """The issue-#355 contract: no profile's wing_map may omit MISTAKE/RESULT.
+
+    Every profile config on the box already carries both wings (they were
+    regenerated after the issue was filed), so these tests pin the *guarantee*
+    that prevents the regression: the generator is always complete, a partial
+    map is detectable as incomplete, the guard heals it, and the config heal
+    tool applies the fix in place — while preserving custom wings.
+    """
+
+    @pytest.mark.parametrize(
+        "profile",
+        ["default", "cthugha", "cthugtha", "glaux", "nyarlathotep", "bubo", "grok"],
+    )
+    def test_generated_wing_map_is_always_complete(self, profile):
+        """AC: all profile wing_maps include MISTAKE and RESULT wings."""
+        wmap = _build_wing_map(profile)
+        assert wing_map_missing_standard(wmap, profile) == []
+        # And the two wings the issue names are present under the right prefix.
+        prefix = "" if profile == "default" else f"{profile}_"
+        assert f"{prefix}MISTAKE" in wmap
+        assert f"{prefix}RESULT" in wmap
+
+    def test_standard_categories_contract(self):
+        """The completeness contract is exactly the four standard categories."""
+        assert STANDARD_CATEGORIES == ("DECISION", "LEARNING", "MISTAKE", "RESULT")
+        # The default-profile generator emits every one of them un-prefixed.
+        wmap = _build_wing_map("default")
+        for cat in STANDARD_CATEGORIES:
+            assert cat in wmap
+
+    def test_audit_reports_missing_mistake_and_result(self):
+        """A map that omits MISTAKE/RESULT is flagged as incomplete."""
+        partial = {
+            "cthugha_DECISION": ["design"],
+            "cthugha_LEARNING": ["patterns"],
+        }
+        assert wing_map_missing_standard(partial, "cthugha") == ["MISTAKE", "RESULT"]
+
+    def test_audit_on_empty_map_reports_all_standard(self):
+        assert wing_map_missing_standard({}, "default") == list(STANDARD_CATEGORIES)
+        assert wing_map_missing_standard(None, "default") == list(STANDARD_CATEGORIES)
+
+    def test_audit_accepts_profile_prefixed_keys(self):
+        """Completeness is recognised whether keys are bare or profile-prefixed."""
+        complete = {
+            "glaux_DECISION": ["d"],
+            "glaux_LEARNING": ["l"],
+            "glaux_MISTAKE": ["m"],
+            "glaux_RESULT": ["r"],
+        }
+        assert wing_map_missing_standard(complete, "glaux") == []
+
+    def test_guard_adds_missing_and_preserves_custom(self):
+        """The guard fills MISTAKE/RESULT without clobbering a custom wing."""
+        partial = {
+            "cthugha_DECISION": ["my_custom_room"],
+            "cthugha_LEARNING": ["patterns"],
+            "cthugha_CUSTOM": ["extra"],
+        }
+        healed = ensure_complete_wing_map(partial, "cthugha")
+        assert wing_map_missing_standard(healed, "cthugha") == []
+        assert healed["cthugha_MISTAKE"], "MISTAKE wing must be added"
+        assert healed["cthugha_RESULT"], "RESULT wing must be added"
+        # Existing entries survive the merge (custom + overrides intact).
+        assert healed["cthugha_DECISION"] == ["my_custom_room"]
+        assert healed["cthugha_CUSTOM"] == ["extra"]
+
+    def test_guard_is_idempotent(self):
+        partial = {"cthugha_DECISION": ["design"]}
+        once = ensure_complete_wing_map(partial, "cthugha")
+        twice = ensure_complete_wing_map(once, "cthugha")
+        assert set(once.keys()) == set(twice.keys())
+        assert wing_map_missing_standard(twice, "cthugha") == []
+
+    def test_heal_patches_incomplete_config_in_place(self, tmp_path):
+        """AC: heal tool adds MISTAKE/RESULT to an incomplete config, in place."""
+        pdir = tmp_path / "profiles" / "cthugha"
+        pdir.mkdir(parents=True)
+        cfg = {
+            "profile_name": "cthugha",
+            "mempalace_config": {
+                "data_dir": str(tmp_path / "palace"),
+                "mempalace_routing": {
+                    "source": "chroma",
+                    "wing_map": {
+                        "cthugha_DECISION": ["design"],
+                        "cthugha_LEARNING": ["patterns"],
+                    },
+                },
+            },
+        }
+        cf = pdir / "memchorus.yaml"
+        cf.write_text(yaml.safe_dump(cfg, sort_keys=False))
+
+        report = heal_profile_wing_map(str(cf))
+        assert report["changed"] is True
+        assert report["missing"] == ["MISTAKE", "RESULT"]
+        assert report["profile"] == "cthugha"
+
+        routing = yaml.safe_load(cf.read_text())["mempalace_config"]["mempalace_routing"]
+        wm = routing["wing_map"]
+        assert "cthugha_MISTAKE" in wm
+        assert "cthugha_RESULT" in wm
+        # Custom + routing marker survive the rewrite.
+        assert wm["cthugha_DECISION"] == ["design"]
+        assert routing["source"] == "chroma"
+        # And the healed config now reads back as complete.
+        assert wing_map_missing_standard(wm, "cthugha") == []
+
+    def test_heal_is_noop_when_complete(self, tmp_path):
+        """A complete config is left byte-for-byte untouched."""
+        pdir = tmp_path / "profiles" / "glaux"
+        pdir.mkdir(parents=True)
+        cfg = {
+            "profile_name": "glaux",
+            "mempalace_config": {
+                "data_dir": str(tmp_path / "palace"),
+                "mempalace_routing": {
+                    "source": "chroma",
+                    "wing_map": _build_wing_map("glaux"),
+                },
+            },
+        }
+        cf = pdir / "memchorus.yaml"
+        before = cf.write_text(yaml.safe_dump(cfg, sort_keys=False))
+        text_before = cf.read_text()
+
+        report = heal_profile_wing_map(str(cf))
+        assert report["changed"] is False
+        assert report["missing"] == []
+        assert cf.read_text() == text_before
+
+    def test_heal_creates_routing_section_when_absent(self, tmp_path):
+        """A config with no routing section gets a complete wing_map added."""
+        pdir = tmp_path / "profiles" / "nyarlathotep"
+        pdir.mkdir(parents=True)
+        cfg = {
+            "profile_name": "nyarlathotep",
+            "mempalace_config": {"data_dir": str(tmp_path / "palace")},
+        }
+        cf = pdir / "memchorus.yaml"
+        cf.write_text(yaml.safe_dump(cfg, sort_keys=False))
+
+        report = heal_profile_wing_map(str(cf))
+        assert report["changed"] is True
+        assert set(report["missing"]) == set(STANDARD_CATEGORIES)
+
+        routing = yaml.safe_load(cf.read_text())["mempalace_config"]["mempalace_routing"]
+        wm = routing["wing_map"]
+        assert wing_map_missing_standard(wm, "nyarlathotep") == []
+        assert "nyarlathotep_MISTAKE" in wm and "nyarlathotep_RESULT" in wm
+
+    def test_heal_missing_file_raises(self, tmp_path):
+        with pytest.raises(FileNotFoundError):
+            heal_profile_wing_map(str(tmp_path / "does-not-exist" / "memchorus.yaml"))
 
 
 # ---------------------------------------------------------------------------
