@@ -562,3 +562,97 @@ class TestIssue352ProfileScopedShell:
         err = capsys.readouterr().err
         assert "issue #352" in err
         assert "cross-profile collision" in err
+
+
+# ---------------------------------------------------------------------------
+# Issue #359 — legacy shared-global palace roots caught at init time
+# ---------------------------------------------------------------------------
+
+class TestIssue359SharedGlobalPalace:
+    """A profile whose ``data_dir`` resolves to one of the *legacy global*
+    shared palace roots (``~/.config/mempalace/palace`` or
+    ``~/.mempalace/palace`` — shared across every profile, pre-dating
+    per-profile isolation) must surface a warning at init.  The issue #352
+    check only catches the default profile's canonical leaf; these two older
+    roots are the second shared location #359 adds a guard for.
+
+    The guard's legacy roots are monkeypatched (via
+    ``_legacy_global_palace_roots``) to point at a tmp fake home, so the test
+    is independent of how ``Path.home()`` resolves on the host (Windows reads
+    ``%USERPROFILE%``, not ``$HOME``).  ``$HERMES_HOME`` is set so the config
+    write lands in a tmp profile tree instead of the real one.
+    """
+
+    @staticmethod
+    def _env(monkeypatch, tmp_path, profile):
+        home = tmp_path / "home"          # the fake home the legacy roots live under
+        base = tmp_path / "base"          # drives HERMES_HOME → profile writes
+        (home / ".mempalace").mkdir(parents=True)
+        (base / "profiles" / profile).mkdir(parents=True)
+        monkeypatch.setenv("HERMES_HOME", str(base))
+        monkeypatch.delenv("HERMES_KANBAN_PROFILE", raising=False)
+        monkeypatch.delenv("HERMES_PROFILE", raising=False)
+        # Point the guard's legacy roots straight at our fake home instead of
+        # deriving them from Path.home() — on Windows that reads %USERPROFILE%,
+        # not $HOME, so a $HOME-only patch would miss them.
+        monkeypatch.setattr(
+            "memchorus.auto_init._legacy_global_palace_roots",
+            lambda: [
+                home / ".config" / "mempalace" / "palace",
+                home / ".mempalace" / "palace",
+            ],
+        )
+        return home, base
+
+    def test_named_profile_pointing_at_home_mempalace_root_warns(
+            self, tmp_path, monkeypatch, capsys):
+        home, _ = self._env(monkeypatch, tmp_path, "alpha")
+        shared = str(home / ".mempalace" / "palace")
+        write_config(profile="alpha", data_dir=shared)
+        err = capsys.readouterr().err
+        assert "issue #359" in err
+        assert "shared global palace" in err
+        # It must also name the offending profile.
+        assert "'alpha'" in err
+
+    def test_named_profile_pointing_at_config_mempalace_root_warns(
+            self, tmp_path, monkeypatch, capsys):
+        home, _ = self._env(monkeypatch, tmp_path, "alpha")
+        shared = str(home / ".config" / "mempalace" / "palace")
+        write_config(profile="alpha", data_dir=shared)
+        err = capsys.readouterr().err
+        assert "issue #359" in err
+        assert str(shared) in err
+
+    def test_default_profile_pointing_at_global_root_warns(
+            self, tmp_path, monkeypatch, capsys):
+        # The acceptance criterion is "no global/shared references" for
+        # *every* profile — the guard fires even for "default", whose #352
+        # check is intentionally skipped.
+        home, _ = self._env(monkeypatch, tmp_path, "alpha")
+        shared = str(home / ".mempalace" / "palace")
+        write_config(profile="default", data_dir=shared)
+        err = capsys.readouterr().err
+        assert "issue #359" in err
+
+    def test_per_profile_leaf_does_not_warn(self, tmp_path, monkeypatch, capsys):
+        # A correctly isolated per-profile leaf must not trip either the
+        # #352 or the #359 guard — no false positive.
+        _, base = self._env(monkeypatch, tmp_path, "alpha")
+        leaf = str(base / "profiles" / "alpha" / ".mempalace" / "palace")
+        write_config(profile="alpha", data_dir=leaf)
+        err = capsys.readouterr().err
+        assert "issue #352" not in err
+        assert "issue #359" not in err
+
+    def test_explicit_profile_not_misattributed(
+            self, tmp_path, monkeypatch, capsys):
+        # The guard must not warn when the active profile *itself* is the
+        # owner of the default profile's canonical leaf (the #352 "allowed"
+        # case) — i.e. a default-profile write to the base leaf stays silent
+        # under #359 because it is not one of the two legacy global roots.
+        _, base = self._env(monkeypatch, tmp_path, "alpha")
+        base_leaf = str(base / ".mempalace" / "palace")
+        write_config(profile="default", data_dir=base_leaf)
+        err = capsys.readouterr().err
+        assert "issue #359" not in err
