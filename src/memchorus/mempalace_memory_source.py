@@ -119,6 +119,15 @@ _DEFAULT_ROOM_MAP: Dict[str, str] = {
     "DEFAULT": "general",
 }
 
+# #360 — process-level latch for the wing-collection sync warnings (one
+# warning per process, not one per failed save).
+_WING_SYNC_STATE: Dict[str, bool] = {"warned": False}
+
+
+def _wing_sync_state() -> Dict[str, bool]:
+    """Accessor for the once-per-process warning latch in ``_sync_wing_collection``."""
+    return _WING_SYNC_STATE
+
 
 def _run_async(coro):
     """Execute an async coroutine in a fresh event loop.
@@ -1734,10 +1743,67 @@ class MemPalaceMemorySource(MemorySource):
                 # local JSON payload carries the mark even if MCP is later
                 # down and the local path is the only source for search.
                 self._cache_locally(key, value, project=active_slug)
+                # #360 — mirror into the wing-scoped collection so the
+                # provisioned structure stays populated in steady state, not
+                # just at bootstrap.  Best-effort: a mirror failure never
+                # fails the save.
+                self._sync_wing_collection(
+                    wing=wing, room=room, content=content, source_file=source_file
+                )
                 return True
 
         # MCP unavailable or call failed -> local cache only.
         return bool(self._cache_locally(key, value, project=active_slug))
+
+    def _sync_wing_collection(self, *, wing: str, room: str,
+                             content: str, source_file: Optional[str]) -> None:
+        """: #360 — best-effort mirror of a confirmed MCP save into the
+        wing-scoped collection (the structure PR #361 provisions).
+
+        Contract:
+
+        - Never raises — a mirror failure must not sink the save; the primary
+          store (MCP drawer + local cache mirror) is authoritative.
+        - Idempotent — rows are upserted under a deterministic id derived
+          from (wing, room, content), so re-saves and the bootstrap backfill
+          converge on the same row instead of duplicating.
+        - Uses the mempalace backend, exactly like
+          :mod:`memchorus.auto_provision` — one writer discipline, embedder
+          identity stays mempalace-owned.
+        - Disabled with ``MEMCHORUS_WING_SYNC=0`` (debugging / tight boxes).
+        - Warns at most once per process (avoid log storms on a permanently
+          unavailable store).
+        """
+        if os.environ.get("MEMCHORUS_WING_SYNC", "1") == "0":
+            return
+        try:
+            from memchorus import populate_wings  # noqa: PLC0415
+            backend, palace = populate_wings.get_backend_and_palace(
+                profile=self._profile_name or None
+            )
+            target = populate_wings.wing_target_collection(wing)
+            col = backend.get_or_create_collection(palace, target)
+            col.upsert(
+                documents=[content],
+                ids=[populate_wings.stable_drawer_id(content, wing, room)],
+                metadatas=[{
+                    "wing": target,
+                    "room": room,
+                    "added_by": "memchorus-save",
+                    "source_file": (str(source_file)[:200] if source_file else "memchorus-save"),
+                }],
+            )
+        except Exception as exc:
+            state = _wing_sync_state()
+            if not state["warned"]:
+                state["warned"] = True
+                try:
+                    logger = logging.getLogger(__name__)
+                    logger.warning(
+                        "wing-collection sync skipped (primary save unaffected): %s", exc
+                    )
+                except Exception:
+                    pass
 
     def retrieve(self, key: str, fallback: str = "none") -> Optional[Any]:
         """Look up the memory in the local cache.  Returns the cached value,

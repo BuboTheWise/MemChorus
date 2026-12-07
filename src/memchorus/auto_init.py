@@ -516,6 +516,46 @@ def _ensure_standard_collections(profile: str, dry_run: bool, data_dir: Optional
     print(f"[ok] standard collection set present ({len(ensured)} collections, backend={backend})")
 
 
+def _populate_wing_collections(profile: str, dry_run: bool, data_dir: Optional[str]) -> None:
+    """: #360 — actually put data into the wing-scoped collections.
+
+    Provisioning (above) guarantees the collections *exist*; this step
+    backfills them from the primary drawer store, seeds any still-empty
+    collection with a deterministic profile entry, and verifies every
+    population target is non-empty.  Best-effort: never blocks init — a
+    missing backend or store only costs a note, and the standalone CLI
+    (``python -m memchorus.populate_wings -p <profile>``) can re-run the
+    step where the full stack is importable.
+    """
+    try:
+        from memchorus import populate_wings
+    except Exception as exc:  # pragma: no cover - import guard
+        print(f"[warn] populate_wings unavailable: {exc}", file=sys.stderr)
+        return
+
+    if dry_run:
+        print(f"[dry-run] would populate wing collections for {profile} "
+              f"(backfill from {populate_wings.PRIMARY_COLLECTION} + seed empty targets)")
+        return
+
+    try:
+        report = populate_wings.populate_profile(profile=profile, dry_run=False, data_dir=data_dir)
+    except Exception as exc:
+        print(f"[warn] wing-collection population skipped: {exc}", file=sys.stderr)
+        print(f"[info] re-run standalone: python -m memchorus.populate_wings -p {profile}",
+              file=sys.stderr)
+        return
+
+    for name, entry in report["verification"].items():
+        flag = "ok" if entry["populated"] else "EMPTY"
+        print(f"[{'ok' if entry['populated'] else 'warn'}] {name}: rows={entry['count']} [{flag}]")
+    if report["ok"]:
+        print(f"[ok] wing-scoped collections populated ({report['profile']})")
+    else:
+        print(f"[warn] wing-scoped population incomplete ({report['profile']}) — "
+              f"re-run: python -m memchorus.populate_wings -p {profile}")
+
+
 def _ensure_collection_isolation(profile: str, dry_run: bool) -> None:
     """Issue #340 — provisioning-time collection-id isolation.
 
@@ -677,6 +717,12 @@ def cli_main() -> int:
     # memchorus_decisions).  Best-effort: never blocks init, and degrades to a
     # note when the mempalace backend is not importable in this interpreter.
     _ensure_standard_collections(profile, args.dry_run, args.data_dir)
+
+    # Issue #360 — provisioned collections must be *populated*, not just
+    # present: backfill wing-scoped collections from the primary drawer
+    # store, seed any still-empty target, and verify non-zero population.
+    # Best-effort: never blocks init.
+    _populate_wing_collections(profile, args.dry_run, args.data_dir)
 
     # Issue #340 — ensure this profile's ChromaDB collection ids are unique
     # against the rest of the fleet. A profile created by cloning inherits
