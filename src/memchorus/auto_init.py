@@ -21,6 +21,7 @@ import os
 import re
 import sys
 import textwrap
+from collections.abc import Mapping
 from pathlib import Path
 from typing import List, Optional, Sequence, Tuple
 
@@ -61,6 +62,13 @@ _WING_MAP_TEMPLATE: dict[str, list[str]] = {
     "MISTAKE": ["error_patterns", "debugging", "lessons"],
     "RESULT": ["outcomes", "deliverables"],
 }
+
+#: Standard significance categories every profile ``wing_map`` MUST route.
+#: MISTAKE and RESULT are the two added by issue #355 — before the fix, a
+#: profile whose config ``wing_map`` omitted them routed errors and results to
+#: the ``DEFAULT`` catch-all wing instead of the correct ``memchorus_learning``
+#: / ``memchorus_general`` wings, so drawer/room-scoped reads never found them.
+STANDARD_CATEGORIES: Tuple[str, ...] = ("DECISION", "LEARNING", "MISTAKE", "RESULT")
 
 
 # ---------------------------------------------------------------------------
@@ -119,6 +127,129 @@ def _build_wing_map(profile_name: str) -> dict[str, list[str]]:
     for base_wing, rooms in _WING_MAP_TEMPLATE.items():
         wmap[f"{prefix}{base_wing}"] = list(rooms)  # defensive copy
     return wmap
+
+
+# ---------------------------------------------------------------------------
+# Issue #355 — wing_map completeness guard, audit, and config heal
+#
+# The four templates and every profile config on this box already carry
+# MISTAKE + RESULT, so the "missing wings" state the issue reports is
+# historical (those configs were regenerated after the issue was filed).  The
+# remaining deliverable is the *guarantee* that no profile's wing_map can be
+# incomplete again: a completeness audit (which profiles are incomplete), a
+# completeness guard (a wing_map is only complete if it contains the standard
+# categories), and a config heal / migration tool that adds the missing wings
+# to an existing config in place.  These are pure + one I/O helper, so they are
+# unit-testable without touching a live profile config.
+# ---------------------------------------------------------------------------
+
+def wing_map_missing_standard(wing_map, profile_name: str = "default") -> List[str]:
+    """Standard categories absent from *wing_map* (bare or ``<profile>_<cat>``).
+
+    Accepts a raw ``wing_map`` mapping (the value under
+    ``mempalace_config.mempalace_routing.wing_map``).  A category counts as
+    present if ANY key equals it or ends with ``_<CATEGORY>`` — the
+    profile-prefixed form written by :func:`_build_wing_map` for non-default
+    profiles.  Returns ``[]`` when the map is complete, otherwise the missing
+    categories in :data:`STANDARD_CATEGORIES` order.
+
+    This is the programmatic "identify incomplete wing_maps" step of issue
+    #355 — point it at every profile config and the union of non-empty results
+    is the set of profiles that need healing.
+    """
+    keys = set()
+    if isinstance(wing_map, Mapping):
+        keys = {str(k).upper() for k in wing_map.keys()}
+    return [
+        cat
+        for cat in STANDARD_CATEGORIES
+        if not any(k == cat or k.endswith("_" + cat) for k in keys)
+    ]
+
+
+def ensure_complete_wing_map(wing_map, profile_name: str = "default") -> dict:
+    """Return a wing_map guaranteed to contain every standard category.
+
+    Starts from the complete template (``_build_wing_map(profile)``) and overlays
+    the caller's existing entries on top — so custom wings are preserved (existing
+    wins on a key conflict) while the standard wings DECISION / LEARNING / MISTAKE
+    / RESULT are always present.  Idempotent: re-running on an already-complete
+    map returns an equivalent map.
+
+    This is the completeness guard: the reader-side fallback in
+    ``MemPalaceMemorySource._resolve_wing`` (GH-297) treats a *partial* config
+    wing_map as authoritative and falls through to ``DEFAULT`` for any category
+    it lacks — exactly the misrouting issue #355 describes.  Passing a config's
+    wing_map through this guard closes that gap at the source.
+    """
+    complete = _build_wing_map(profile_name)
+    if isinstance(wing_map, Mapping):
+        for key, value in wing_map.items():
+            complete[key] = value
+    return complete
+
+
+def heal_profile_wing_map(cfg_path, profile_name: Optional[str] = None) -> dict:
+    """Add missing standard wings to an existing config's ``wing_map`` in place.
+
+    Reads the ``memchorus.yaml`` at *cfg_path*, inspects
+    ``mempalace_config.mempalace_routing.wing_map``, and — when any standard
+    category (DECISION / LEARNING / MISTAKE / RESULT) is absent — merges in the
+    missing template entries (preserving every existing custom wing) and writes
+    the healed config back atomically.  When the map is already complete this is
+    a no-op and the file is left untouched.
+
+    This is the "bootstrap fix / config migration tool" recommended by issue
+    #355: run it across every profile config to guarantee no profile is missing
+    the MISTAKE / RESULT wings, and again after any config is regenerated.
+
+    Returns a report dict::
+
+        {"profile": str, "missing": list[str], "changed": bool, "path": str}
+
+    ``profile`` is the slug used for key prefixing (``"default"`` for un-prefixed
+    maps), ``missing`` the standard categories that were absent (empty when the
+    config was already complete), and ``changed`` whether the file was rewritten.
+    """
+    path = Path(cfg_path)
+    if not path.exists():
+        raise FileNotFoundError(f"config not found: {path}")
+
+    raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+    data: dict = raw if isinstance(raw, dict) else {}
+    mc_raw = data.get("mempalace_config")
+    mc: dict = mc_raw if isinstance(mc_raw, dict) else {}
+    data["mempalace_config"] = mc
+    routing_raw = mc.get("mempalace_routing")
+    routing: dict = routing_raw if isinstance(routing_raw, dict) else {}
+    mc["mempalace_routing"] = routing
+
+    wm_raw = routing.get("wing_map")
+    wing_map: dict = wm_raw if isinstance(wm_raw, dict) else {}
+
+    # Determine the profile slug used for key prefixing.  An explicit argument
+    # wins; otherwise infer from the config: a map with bare (un-prefixed)
+    # standard keys is the default profile, otherwise the profile directory name
+    # (e.g. ``.../profiles/cthugha/memchorus.yaml`` -> ``"cthugha"``).
+    if profile_name:
+        slug = profile_name
+    else:
+        parent = path.parent.name
+        if parent in ("profiles", "memchorus", ".hermes", "hermes", ""):
+            slug = "default"
+        else:
+            slug = parent
+
+    missing = wing_map_missing_standard(wing_map, slug)
+    changed = bool(missing)
+    if changed:
+        routing["wing_map"] = ensure_complete_wing_map(wing_map, slug)
+        new_text = yaml.safe_dump(data, sort_keys=False, default_flow_style=False)
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(new_text)
+        os.replace(tmp, path)
+
+    return {"profile": slug, "missing": missing, "changed": changed, "path": str(path)}
 
 
 def generate_config(profile: Optional[str] = None,
