@@ -1175,6 +1175,74 @@ def check_collections(strict: bool = False) -> CheckResult:
     )
 
 
+def check_embedding_collection_count() -> CheckResult:
+    """#338: every profile palace must hold *real* embedding data — and no
+    stranded (orphaned) rows invisible to search.
+
+    Complements ``check_collections`` (which only looks at collection *names*)
+    by counting *embedding rows* per store, separating live rows from orphaned
+    rows, and flagging stores that are provisioned but hold only a seed row
+    (the "1 embedding per collection" symptom of #338).
+
+    - FAIL  — any store has orphaned rows, or stores exist but hold 0 rows.
+    - WARN  — no orphans but at least one store is seed-only.
+    - PASS  — no orphans and every provisioned store holds real data.
+    """
+    from memchorus import embedding_integrity as ei
+
+    try:
+        from memchorus.collection_isolation import discover_stores
+    except ImportError as e:
+        return CheckResult(
+            name="embedding_count",
+            status=FAIL,
+            message=f"collection_isolation import failed: {e}",
+        )
+
+    try:
+        stores = discover_stores()
+    except Exception as e:
+        return CheckResult(
+            name="embedding_count",
+            status=FAIL,
+            message=f"store discovery failed: {e}",
+        )
+
+    census = ei.collection_census(stores)
+    status, problems = ei.fleet_verdict(census)
+
+    if status == "skip":
+        return CheckResult(
+            name="embedding_count",
+            status=WARN,
+            message="No profile palaces with collections found",
+            hint="Run `memchorus-doctor --wing-doctor` to confirm provisioning.",
+        )
+    if status == "fail":
+        return CheckResult(
+            name="embedding_count",
+            status=FAIL,
+            message="CRITICAL memory data loss (#338): " + "; ".join(problems),
+            hint="Repair with `memchorus-embedding-integrity --apply`, then re-run this check.",
+        )
+    if status == "warn":
+        return CheckResult(
+            name="embedding_count",
+            status=WARN,
+            message="Data not flowing to all profiles (#338): " + "; ".join(problems),
+            hint="Verify each profile's MCP server is live "
+                 "(see `memchorus-doctor --memory-source`).",
+        )
+    total = sum(sum(c.report.live_row_counts.values()) for c in census.values())
+    provisioned = [p for p, c in census.items() if c.has_store]
+    return CheckResult(
+        name="embedding_count",
+        status=PASS,
+        message=f"All {len(provisioned)} profile palace(s) hold real data "
+                f"({total} rows); no orphans.",
+    )
+
+
 def _pointer_key_store_dirs() -> Tuple[List[Path], List[Path]]:
     """The store roots the fixed retrieve path (GH-330) consults.
 
@@ -2961,6 +3029,7 @@ def run_checks(strict: bool = False) -> List[CheckResult]:
         check_dependency_integrity,
         lambda: check_bin_entrypoints(strict=strict),
         check_memory_source_registration,
+        check_embedding_collection_count,
         check_plugin_hooks,
         check_inprocess_interpreter,
         check_config_validation,
@@ -3725,6 +3794,11 @@ def main(argv: Optional[List[str]] = None) -> int:
         FAIL; PASS when all collections are canonical. Detection only —
         never moves data. The hint names ``memchorus-fix-collections``
         as the migration path.
+      * ``--embedding-count`` (issue #338) -> count *embedding rows* per
+        profile palace, separating live rows from orphaned rows. FAIL when
+        any store has orphaned (search-invisible) rows or holds 0 rows; WARN
+        when a provisioned store holds only a seed row. Detection only —
+        repair is ``memchorus-embedding-integrity --apply``.
     """
     args = list(sys.argv[1:] if argv is None else argv)
     as_json = "--json" in args
@@ -3942,6 +4016,17 @@ def main(argv: Optional[List[str]] = None) -> int:
     # ------------------------------------------------------------------ #
     if "--collections" in args:
         results = [check_collections(strict=True)]
+        _emit(results, as_json)
+        return 1 if any(r.status == FAIL for r in results) else 0
+
+    # ------------------------------------------------------------------ #
+    # --embedding-count — #338: real embedding rows per profile palace +  #
+    # orphan detection (no store may hold only a seed row or stranded     #
+    # rows invisible to search). Detection only — repair is a separate    #
+    # step (memchorus-embedding-integrity --apply).                       #
+    # ------------------------------------------------------------------ #
+    if "--embedding-count" in args:
+        results = [check_embedding_collection_count()]
         _emit(results, as_json)
         return 1 if any(r.status == FAIL for r in results) else 0
 
