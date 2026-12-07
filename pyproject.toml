@@ -75,6 +75,7 @@ dev = [
 
 [project.scripts]
 memchorus-init = "memchorus.auto_init:cli_main"
+memchorus-provision = "memchorus.auto_provision:main"
 memchorus-doctor = "memchorus.install_doctor:main"
 memchorus-wing-migrate = "memchorus.wing_migrate:main"
 memchorus-collection-isolation = "memchorus.collection_isolation:main"

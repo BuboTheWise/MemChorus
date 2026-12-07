@@ -2,6 +2,14 @@
 
 All notable changes to MemChorus will be documented in this file.
 
+## [2.0.82] - Unreleased
+
+### Added
+- **Standard-collection auto-provisioning on init (Issue #356):** `memchorus-init` now ensures the full standard collection set (drawers, closets, + the shared writer wings) exists for every profile up front, instead of only the collections a profile had already written to (lazy creation on write). A fresh profile previously lacked `memchorus_closets` and unwritten wings (glaux was missing both). The set is derived from `wing_isolation.SHARED_WRITER_WINGS` so it cannot drift, and provisioning degrades gracefully when the mempalace backend is not importable in the current interpreter. New `memchorus-provision` console script (`memchorus.auto_provision`) re-provisions a profile standalone.
+
+### Fixed
+- **glaux palace missing standard collections (Issue #356):** the profile's ChromaDB is migrated to the full standard set (`memchorus_drawers`, `memchorus_closets`, `memchorus_decisions`, `memchorus_general`, `memchorus_learning`, `memchorus_workspace`), closing the gap where closet + unwritten wings were absent.
+
 ## [2.0.81] - 2026-11-30
 
 Release cut at master head `c62d8f4` closing the v2.0.70 → master release gap (Issue #342): every post-2.0.80 commit is now documented and shipped under one tag, with tag-push release automation in place.
