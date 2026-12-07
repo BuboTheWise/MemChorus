@@ -242,6 +242,24 @@ def _resolve_config_path(profile: str) -> Path:
     return dst
 
 
+def _legacy_global_palace_roots() -> List[Path]:
+    """The two *legacy shared-global* palace roots, which pre-date
+    per-profile isolation and are shared across *every* profile:
+
+        ~/.config/mempalace/palace
+        ~/.mempalace/palace
+
+    Exposed as a function (not a module-level constant) so tests can point
+    these at a per-test home without relying on ``Path.home()`` — on Windows
+    that reads ``%USERPROFILE%`` rather than ``$HOME``, so the roots must be
+    resolvable independently of whichever env var the host honours.
+    """
+    return [
+        Path.home() / ".config" / "mempalace" / "palace",
+        Path.home() / ".mempalace" / "palace",
+    ]
+
+
 def write_config(profile: Optional[str] = None,
                  data_dir: Optional[str] = None) -> Path:
     """Generate *and* write a config file. Returns the destination path.
@@ -286,10 +304,7 @@ def write_config(profile: Optional[str] = None,
     # for *any* profile (including "default"), because these roots are not
     # per-profile paths by construction — the acceptance criterion is "no
     # global/shared references" for every profile.
-    global_roots = [
-        Path.home() / ".config" / "mempalace" / "palace",
-        Path.home() / ".mempalace" / "palace",
-    ]
+    global_roots = _legacy_global_palace_roots()
     effective_path = Path(effective_data_dir).resolve()
     for root in global_roots:
         if effective_path == root or effective_path.is_relative_to(root):

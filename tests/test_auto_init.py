@@ -576,21 +576,32 @@ class TestIssue359SharedGlobalPalace:
     check only catches the default profile's canonical leaf; these two older
     roots are the second shared location #359 adds a guard for.
 
-    We monkeypatch ``$HOME`` so ``Path.home()`` (and therefore the legacy
-    roots under test) point at a tmp dir, and ``$HERMES_HOME`` so the config
+    The guard's legacy roots are monkeypatched (via
+    ``_legacy_global_palace_roots``) to point at a tmp fake home, so the test
+    is independent of how ``Path.home()`` resolves on the host (Windows reads
+    ``%USERPROFILE%``, not ``$HOME``).  ``$HERMES_HOME`` is set so the config
     write lands in a tmp profile tree instead of the real one.
     """
 
     @staticmethod
     def _env(monkeypatch, tmp_path, profile):
-        home = tmp_path / "home"          # drives Path.home() → legacy roots
+        home = tmp_path / "home"          # the fake home the legacy roots live under
         base = tmp_path / "base"          # drives HERMES_HOME → profile writes
         (home / ".mempalace").mkdir(parents=True)
         (base / "profiles" / profile).mkdir(parents=True)
-        monkeypatch.setenv("HOME", str(home))
         monkeypatch.setenv("HERMES_HOME", str(base))
         monkeypatch.delenv("HERMES_KANBAN_PROFILE", raising=False)
         monkeypatch.delenv("HERMES_PROFILE", raising=False)
+        # Point the guard's legacy roots straight at our fake home instead of
+        # deriving them from Path.home() — on Windows that reads %USERPROFILE%,
+        # not $HOME, so a $HOME-only patch would miss them.
+        monkeypatch.setattr(
+            "memchorus.auto_init._legacy_global_palace_roots",
+            lambda: [
+                home / ".config" / "mempalace" / "palace",
+                home / ".mempalace" / "palace",
+            ],
+        )
         return home, base
 
     def test_named_profile_pointing_at_home_mempalace_root_warns(
