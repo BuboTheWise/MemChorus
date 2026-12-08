@@ -3014,6 +3014,23 @@ def _migration_exit_code(report: Dict[str, Any]) -> int:
 # Runner
 # ---------------------------------------------------------------------------
 
+def _chroma_db_integrity() -> "CheckResult":
+    """ChromaDB store-health check (issues #358 / #364 / #369).
+
+    Lazy import keeps the check optional: if the module is unavailable it
+    degrades to a WARN instead of crashing the doctor.
+    """
+    try:
+        from memchorus.check_chroma_db_integrity import check_chroma_db_integrity
+    except ImportError as exc:
+        return CheckResult(
+            name="chroma_db_integrity",
+            status=WARN,
+            message=f"integrity module unavailable: {exc}",
+        )
+    return check_chroma_db_integrity()
+
+
 def run_checks(strict: bool = False) -> List[CheckResult]:
     """Execute every check and return results.
 
@@ -3035,6 +3052,7 @@ def run_checks(strict: bool = False) -> List[CheckResult]:
         check_config_validation,
         check_auto_tune_pipeline,
         check_data_directory,
+        lambda: _chroma_db_integrity(),
         check_project_record_resolution,
         check_test_suite,
         check_version_alignment,

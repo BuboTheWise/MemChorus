@@ -211,8 +211,9 @@ class TestRunChecks:
         # #312 added the in-process interpreter probe E check (13th check);
         # #305 added the row-weighted wing-orphan census (14th check);
         # #338 added the embedding-collection integrity census (15th check).
+        # #358/#364/#369 added the chroma.sqlite3 store-integrity check (16th check).
         results = run_checks()
-        assert len(results) == 15
+        assert len(results) == 16
 
     def test_inprocess_check_present(self):
         from memchorus.install_doctor import run_checks

@@ -1,82 +1,62 @@
-def check_chroma_db_integrity() -> CheckResult:
-    """Scan all ChromaDB stores for fake-sqlite placeholders (issue #358).
+"""ChromaDB store integrity check (issues #358 / #364 / #369).
 
-    A fake-sqlite placeholder is an 11-byte file containing exactly "fake-sqlite"
-    text that was written by test code but somehow persisted to production.
-    This check:
-      - Opens each ChromaDB SQLite file using sqlite3.connect with read-only mode
-      - Checks if the file size is ~200KB+ (normal database) OR < 50 bytes (suspicious)
-      - For small files, tries to read the contents and detects "fake-sqlite" string
-      - Returns FAIL for any fake-sqlite placeholders found, PASS otherwise
+Wraps :mod:`memchorus.palace_store` to classify every known profile store and
+FAIL the doctor check if any is not a valid, openable ChromaDB:
 
-    Acceptance criterion: All profile palaces must have valid SQLite ChromaDBs
-    (~200KB+, not 11-byte placeholders). New installs never create fake-sqlite files.
-    Fake-sqlite detection works on existing files.
-    """
+* ``fake_sqlite`` — an 11-byte ``fake-sqlite`` placeholder instead of a DB.
+* ``dir_as_db``   — a directory shadowing the ``chroma.sqlite3`` filename,
+                    with the real DB nested inside it.
+* ``corrupt``     — a file that is not a readable SQLite database.
+* ``absent``      — the canonical store path does not exist at all.
+
+A healthy store is a real SQLite file that opens and exposes Chroma's
+``collections`` table.
+"""
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:  # pragma: no cover - annotation only
+    from memchorus.install_doctor import CheckResult
+
+
+def check_chroma_db_integrity() -> "CheckResult":
+    """Return a :class:`CheckResult` describing fleet-wide store health."""
     from memchorus.install_doctor import CheckResult, PASS, WARN, FAIL
+    from memchorus import palace_store
+
     try:
-        from memchorus.collection_isolation import discover_stores
-    except (ImportError, ModuleNotFoundError):
+        profiles = palace_store.all_profiles()
+    except Exception as exc:  # pragma: no cover - resolver failure
         return CheckResult(
             name="chroma_db_integrity",
             status=WARN,
-            message="collection_isolation not available; skipping ChromaDB integrity check",
+            message=f"profile enumeration failed: {exc}",
         )
 
-    stores = list(discover_stores().items())
-    if not stores:
-        return CheckResult(
-            name="chroma_db_integrity",
-            status=PASS,
-            message="no accessible ChromaDB stores found",
-        )
-
-    fake_sqlite_pattern = b"fake-sqlite"
-    suspicious_max_size = 50  # anything smaller than this is suspicious
-
-    found_fake: list[tuple[str, str]] = []  # (profile, path) of fake files
-
-    for profile, chroma_path in stores:
-        if chroma_path is None:
-            continue
-
+    bad: list[tuple[str, str, str]] = []
+    for prof in profiles:
         try:
-            import sqlite3
-            # Open with read-only URI mode to avoid writing
-            conn = sqlite3.connect(f"file:{chroma_path}?mode=ro", uri=True)
-            try:
-                cursor = conn.execute("SELECT name FROM sqlite_master WHERE type='table'")
-                tables = [row[0] for row in cursor.fetchall()]
-                if "embeddings" not in tables:
-                    # Missing embeddings table - could be empty, corrupt, or fake
-                    file_size = os.path.getsize(chroma_path) if chroma_path.exists() else 0
-                    
-                    if file_size < suspicious_max_size and fake_sqlite_pattern in open(chroma_path).read():
-                        found_fake.append((profile, str(chroma_path)))
-                # If we got here, the DB is valid (has embeddings table or is larger)
-            finally:
-                conn.close()
-        except Exception as exc:
-            # If we can't read the file at all, skip it to avoid crashing doctor
+            report = palace_store.classify(profile=prof)
+        except Exception as exc:  # pragma: no cover - defensive
+            bad.append((prof, "error", str(exc)))
             continue
+        if report.state is not palace_store.StoreState.HEALTHY:
+            bad.append((prof, report.state.value, report.detail))
 
-    if found_fake:
-        msg = "fake-sqlite placeholder detected"
-        hint_parts = [f"found in {len(found_fake)} profile(s):"]
-        for p, path in sorted(found_fake):
-            hint_parts.append(f"  - {p}: {path}")
-        hint_text = "\n".join(hint_parts)
+    if bad:
+        hint_lines = [f"  - {p}: {state} — {detail}" for p, state, detail in bad]
         return CheckResult(
             name="chroma_db_integrity",
             status=FAIL,
-            message=msg,
-            hint=hint_text,
+            message=(f"ChromaDB store unhealthy in {len(bad)} profile(s) "
+                     f"({'; '.join(sorted(set(b[1] for b in bad)))})"),
+            hint=("\n".join(hint_lines) +
+                  "\nRepair with 'memchorus-heal-palace -p <profile>'."),
         )
 
     return CheckResult(
         name="chroma_db_integrity",
         status=PASS,
-        message="all ChromaDB stores have valid SQLite schemas",
+        message="all profile ChromaDB stores are valid, openable ChromaDBs",
     )
-
-

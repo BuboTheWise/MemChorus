@@ -200,13 +200,14 @@ class TestRunnerPresence:
         earlier 2.0.x growth, 12 post-#286 (wing_isolation added, last),
         13 post-#312 (inprocess_interpreter / probe E added), 14 post-#305
         (wing_orphans row-weighted census added), and 15 post-#338
-        (embedding_count integrity census added).
+        (embedding_count integrity census added); 16 post-#358/#364/#369
+        (chroma.sqlite3 store-integrity check added).
         """
         from memchorus.install_doctor import run_checks
 
         results = run_checks()
-        assert len(results) == 15, (
-            f"Expected 15 checks, got {len(results)}. "
+        assert len(results) == 16, (
+            f"Expected 16 checks, got {len(results)}. "
             f"Names: {[r.name for r in results]}"
         )
 

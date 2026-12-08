@@ -83,6 +83,7 @@ memchorus-recalibrate = "memchorus.calibration_engine:main"
 memchorus-recall = "memchorus.recall_cli:main"
 memchorus-fix-collections = "memchorus.fix_collections:main"
 memchorus-embedding-integrity = "memchorus.embedding_integrity:main"
+memchorus-heal-palace = "memchorus.heal_palace:main"
 
 [project.entry-points."hermes_agent.plugins"]
 memchorus = "memchorus.hooks"

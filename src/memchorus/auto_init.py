@@ -909,6 +909,36 @@ def cli_main() -> int:
     # (data-isolation failure). Best-effort: never blocks init.
     _ensure_collection_isolation(profile, args.dry_run)
 
+    # ── post-init store verification (issues #358 / #364 / #369) ────────────
+    # Everything above is best-effort; now verify the canonical store
+    # actually materialised as a valid, openable ChromaDB. If the leaf is a
+    # placeholder (``fake-sqlite``), a directory shadowing the file
+    # (``dir_as_db``), or absent, heal it once and re-verify. On a real run,
+    # if it is still not healthy we fail loudly so a profile is never marked
+    # "ready" without a working DB — issue #369: "fail loudly — never leave a
+    # directory shadowing the DB filename".
+    from memchorus import palace_store as _ps
+    _leaf = (Path(args.data_dir) if args.data_dir
+             else _ps.canonical_leaf(profile)) / "chroma.sqlite3"
+    _rep = _ps.verify(profile=profile, leaf=_leaf)
+    if _rep.state is _ps.StoreState.HEALTHY:
+        if not args.dry_run:
+            print(f"[ok] store verified: {_rep.detail}")
+    else:
+        _plan = _ps.heal(profile=profile, leaf=_leaf, dry_run=args.dry_run)
+        for _a in _plan.actions:
+            verb = "would" if args.dry_run else "heal"
+            print(f"[{verb}] store {verb} action: {_a}")
+        if not args.dry_run:
+            _final = _ps.verify(profile=profile, leaf=_leaf)
+            if _final.state is not _ps.StoreState.HEALTHY:
+                raise RuntimeError(
+                    f"profile {profile!r}: store is {_final.state.value} after "
+                    f"init ({_final.detail}). Run "
+                    f"'memchorus-heal-palace -p {profile}' to repair."
+                )
+            print(f"[ok] store healed: {_final.detail}")
+
     return 0
 
 
