@@ -15,11 +15,23 @@ valid ChromaDB at the canonical leaf.  This module pins that behavior:
 
 * :func:`classify` detects all five states (absent / fake-sqlite / dir-as-DB /
   corrupt / healthy).
-* :func:`heal` repairs each broken state, *preserving* any existing documents,
-  and leaves a valid file at the leaf (never a directory, never a placeholder).
-* the fresh-bootstrap path (``ensure_standard_collections``) yields a **file**
-  at the canonical leaf — the direct regression for #369's dir-as-DB and #358's
-  placeholder — with the full standard collection set present.
+* :func:`heal` repairs each broken state, *preserving* existing data, and
+  leaves a valid file at the leaf (never a directory, never a placeholder).
+* the fresh-bootstrap path yields a **file** at the canonical leaf — the
+  direct regression for #369's dir-as-DB and #358's placeholder — with the
+  full standard collection set present, and the palace *resolver* always
+  returns a directory (the root-cause invariant for #369).
+
+Backend strategy
+----------------
+The mempalace Chroma backend is optional (CI installs ``.[mcp,dev]`` only and
+does not bundle mempalace/chromadb).  Every test therefore runs hermetically:
+DB fixtures are real SQLite files created with the stdlib ``sqlite3`` module
+(same file format chromadb produces — header + ``collections`` table), and the
+provisioning step is monkeypatched with a sqlite-backed get-or-create fake that
+matches :func:`memchorus.auto_provision.ensure_standard_collections` semantics.
+A final class exercises the *real* backend path when mempalace+chromadb are
+installed in the interpreter (local dev runs), and is skipped elsewhere.
 """
 from __future__ import annotations
 
@@ -28,9 +40,9 @@ from pathlib import Path
 
 import pytest
 
+from memchorus import auto_provision as ap
 from memchorus import palace_store as ps
 from memchorus.auto_provision import (
-    ensure_standard_collections,
     expected_collections,
     resolve_palace_path,
 )
@@ -44,7 +56,7 @@ STANDARD_SET = set(expected_collections())
 
 
 # ---------------------------------------------------------------------------
-# Helpers
+# Helpers (stdlib-sqlite; hermetic — no chromadb/mempalace required)
 # ---------------------------------------------------------------------------
 def _is_sqlite_file(p: Path) -> bool:
     if not p.is_file():
@@ -66,19 +78,88 @@ def _collection_names(p: Path) -> list[str]:
     return sorted(r[0] for r in rows)
 
 
-def _make_real_db(palace_dir: Path) -> Path:
-    """Create a real ChromaDB (a FILE) at ``<palace_dir>/chroma.sqlite3``."""
-    import chromadb
+def _make_collections_db(leaf: Path, names: list[str]) -> None:
+    """Create a real SQLite file at ``leaf`` with a ``collections`` table.
 
-    palace_dir.mkdir(parents=True, exist_ok=True)
-    client = chromadb.PersistentClient(path=str(palace_dir))
-    client.get_or_create_collection("memchorus_drawers")
-    client.close()  # type: ignore[attr-defined]  # not in chromadb 1.5.x stubs; exists at runtime
-    return palace_dir / "chroma.sqlite3"
+    This is the same file format chromadb's PersistentClient produces (a real
+    SQLite DB with a ``collections`` table), which is exactly what
+    ``palace_store`` classifies on — without needing the backend installed.
+    """
+    leaf.parent.mkdir(parents=True, exist_ok=True)
+    con = sqlite3.connect(str(leaf))
+    try:
+        con.execute(
+            "CREATE TABLE collections (id TEXT PRIMARY KEY, name TEXT UNIQUE, uuid TEXT)"
+        )
+        for n in names:
+            con.execute(
+                "INSERT INTO collections (id, name, uuid) VALUES (?, ?, ?)",
+                (n, n, f"uuid-{n}"),
+            )
+        con.commit()
+    finally:
+        con.close()
+
+
+def _ensure_collection_rows(leaf: Path, names: list[str]) -> None:
+    """Get-or-create the standard set's collection rows in an existing DB."""
+    con = sqlite3.connect(str(leaf))
+    try:
+        have = {r[0] for r in con.execute("SELECT name FROM collections")}
+        for n in names:
+            if n not in have:
+                con.execute(
+                    "INSERT INTO collections (id, name, uuid) VALUES (?, ?, ?)",
+                    (n, n, f"uuid-{n}"),
+                )
+        con.commit()
+    finally:
+        con.close()
+
+
+def _make_real_db(palace_dir: Path) -> Path:
+    """Create a real ChromaDB-shaped SQLite DB (a FILE) at the canonical leaf.
+
+    ``palace_dir`` is the palace *directory*; the DB lands at
+    ``<palace_dir>/chroma.sqlite3`` — which also lets callers build the
+    dir-as-DB layout by passing the leaf itself as ``palace_dir``.
+    """
+    leaf = palace_dir / "chroma.sqlite3"
+    _make_collections_db(leaf, ["memchorus_drawers", "memchorus_closets"])
+    return leaf
 
 
 def _leaf(tmp_path: Path, sub: str = "palace") -> Path:
     return tmp_path / sub / "chroma.sqlite3"
+
+
+@pytest.fixture
+def fake_provision(monkeypatch, tmp_path):
+    """Monkeypatch ``ensure_standard_collections`` with a sqlite-backed fake.
+
+    Mirrors the real function's contract: get-or-create the standard set at
+    the resolved palace root (``data_dir`` wins; else profile home), return
+    ``(names, counts, "chroma")``.  Never touches the real backend.
+    """
+    def _fake(profile=None, dry_run=False, data_dir=None, **_kw):
+        names = ap.expected_collections()
+        if dry_run:
+            return names, {}, "dry-run"
+        root = (
+            Path(data_dir)
+            if data_dir
+            else tmp_path / (profile or "default") / ".mempalace" / "palace"
+        )
+        root.mkdir(parents=True, exist_ok=True)
+        leaf = root / "chroma.sqlite3"
+        if leaf.is_dir() or not leaf.exists():
+            _make_collections_db(leaf, names)
+        else:
+            _ensure_collection_rows(leaf, names)
+        return names, {n: 0 for n in names}, "chroma"
+
+    monkeypatch.setattr(ap, "ensure_standard_collections", _fake)
+    return _fake
 
 
 # ---------------------------------------------------------------------------
@@ -119,7 +200,7 @@ class TestClassify:
 # heal() — every broken state is driven to a valid ChromaDB
 # ---------------------------------------------------------------------------
 class TestHeal:
-    def test_dir_as_db_promotes_nested_and_provisions(self, tmp_path):
+    def test_dir_as_db_promotes_nested_and_provisions(self, tmp_path, fake_provision):
         leaf = _leaf(tmp_path)
         _make_real_db(leaf)  # nested DB inside a dir named chroma.sqlite3
         assert leaf.is_dir()
@@ -133,14 +214,12 @@ class TestHeal:
         assert STANDARD_SET <= names, f"missing standard set: {names}"
         assert ps.verify(leaf=leaf).state is ps.StoreState.HEALTHY
 
-    def test_dir_as_db_empty_nested_db(self, tmp_path):
+    def test_dir_as_db_empty_nested_db(self, tmp_path, fake_provision):
         """Real-world #369: the nested DB is empty (schema only); heal promotes
         it and provisions the full standard set."""
-        import chromadb
-
         leaf = _leaf(tmp_path)
         leaf.mkdir(parents=True)
-        chromadb.PersistentClient(path=str(leaf)).close()  # type: ignore[attr-defined]
+        _make_collections_db(leaf / "chroma.sqlite3", [])  # schema-only nested DB
         assert leaf.is_dir()
 
         r = ps.heal(dry_run=False, leaf=leaf)
@@ -150,29 +229,42 @@ class TestHeal:
         assert STANDARD_SET <= set(_collection_names(leaf))
         assert ps.verify(leaf=leaf).state is ps.StoreState.HEALTHY
 
-    def test_dir_as_db_preserves_existing_documents(self, tmp_path):
+    def test_dir_as_db_preserves_existing_documents(self, tmp_path, fake_provision):
         """The critical data-preservation guarantee: a document already in the
-        nested DB must survive the promote."""
-        import chromadb
-
+        nested DB must survive the promote, in its original table."""
         leaf = _leaf(tmp_path)
         leaf.mkdir(parents=True)
-        client = chromadb.PersistentClient(path=str(leaf))
-        col = client.get_or_create_collection("memchorus_drawers")
-        col.add(ids=["d1"], documents=["hello world"])
-        client.close()  # type: ignore[attr-defined]
+        nested = leaf / "chroma.sqlite3"
+        _make_collections_db(nested, ["memchorus_drawers"])
+        con = sqlite3.connect(str(nested))
+        try:
+            con.execute(
+                "CREATE TABLE documents (id TEXT PRIMARY KEY, document TEXT)"
+            )
+            con.execute(
+                "INSERT INTO documents (id, document) VALUES (?, ?)",
+                ("d1", "hello world"),
+            )
+            con.commit()
+        finally:
+            con.close()
         assert leaf.is_dir()
 
         r = ps.heal(dry_run=False, leaf=leaf)
         assert r.ok
 
-        # Re-open at the promoted location and read the document back.
-        reopened = chromadb.PersistentClient(path=str(leaf.parent))
-        c2 = reopened.get_collection("memchorus_drawers")
-        assert c2.count() == 1
-        assert c2.get(ids=["d1"])["documents"] == ["hello world"]
+        # Read the document back from the promoted location.
+        con = sqlite3.connect(str(leaf))
+        try:
+            (doc,) = con.execute(
+                "SELECT document FROM documents WHERE id = ?", ("d1",)
+            ).fetchone()
+        finally:
+            con.close()
+        assert doc == "hello world"
+        assert STANDARD_SET <= set(_collection_names(leaf))
 
-    def test_fake_sqlite_removed_and_provisioned(self, tmp_path):
+    def test_fake_sqlite_removed_and_provisioned(self, tmp_path, fake_provision):
         leaf = _leaf(tmp_path)
         leaf.parent.mkdir(parents=True)
         leaf.write_bytes(b"fake-sqlite")
@@ -184,7 +276,7 @@ class TestHeal:
         assert "memchorus_drawers" in _collection_names(leaf)
         assert ps.verify(leaf=leaf).state is ps.StoreState.HEALTHY
 
-    def test_absent_provisions(self, tmp_path):
+    def test_absent_provisions(self, tmp_path, fake_provision):
         leaf = _leaf(tmp_path)
         leaf.parent.mkdir(parents=True)
         r = ps.heal(dry_run=False, leaf=leaf)
@@ -193,7 +285,22 @@ class TestHeal:
         assert _is_sqlite_file(leaf)
         assert ps.verify(leaf=leaf).state is ps.StoreState.HEALTHY
 
-    def test_healthy_is_noop(self, tmp_path):
+    def test_corrupt_backed_up_and_provisioned(self, tmp_path, fake_provision):
+        leaf = _leaf(tmp_path)
+        leaf.parent.mkdir(parents=True)
+        leaf.write_bytes(CORRUPT_HEADER)
+        r = ps.heal(dry_run=False, leaf=leaf)
+        assert r.ok
+        assert leaf.is_file()
+        assert _is_sqlite_file(leaf)
+        assert STANDARD_SET <= set(_collection_names(leaf))
+        # The bad file must have been preserved as a backup, not destroyed.
+        backups = list(leaf.parent.glob("chroma.sqlite3.corrupt-*"))
+        assert backups, "corrupt store must be backed up before replacement"
+        assert backups[0].read_bytes() == CORRUPT_HEADER
+        assert ps.verify(leaf=leaf).state is ps.StoreState.HEALTHY
+
+    def test_healthy_is_noop(self, tmp_path, fake_provision):
         leaf = _make_real_db(_leaf(tmp_path).parent)
         r = ps.heal(dry_run=False, leaf=leaf)
         assert r.ok
@@ -223,12 +330,12 @@ class TestHeal:
 # Fresh-bootstrap regression (#369 dir-collision + #358 placeholder)
 # ---------------------------------------------------------------------------
 class TestFreshBootstrap:
-    def test_leaf_is_file_not_dir(self, tmp_path):
+    def test_leaf_is_file_not_dir(self, tmp_path, fake_provision):
         """Issue #369 regression: a fresh bootstrap must create the canonical
         leaf as a FILE, never as a directory."""
         palace_root = tmp_path / "profiles" / "fresh" / ".mempalace" / "palace"
         palace_root.mkdir(parents=True)
-        ensured, counts, backend = ensure_standard_collections(
+        ensured, counts, backend = ap.ensure_standard_collections(
             profile="fresh", data_dir=str(palace_root)
         )
         assert backend == "chroma"
@@ -238,21 +345,19 @@ class TestFreshBootstrap:
         assert not leaf.is_dir()
         assert _is_sqlite_file(leaf)
 
-    def test_full_standard_set_present(self, tmp_path):
+    def test_full_standard_set_present(self, tmp_path, fake_provision):
         palace_root = tmp_path / "profiles" / "fresh" / ".mempalace" / "palace"
         palace_root.mkdir(parents=True)
-        ensured, counts, _ = ensure_standard_collections(
-            profile="fresh", data_dir=str(palace_root)
-        )
+        ap.ensure_standard_collections(profile="fresh", data_dir=str(palace_root))
         names = set(_collection_names(palace_root / "chroma.sqlite3"))
         assert STANDARD_SET <= names, f"missing standard set: {names}"
 
-    def test_not_a_fake_sqlite_placeholder(self, tmp_path):
+    def test_not_a_fake_sqlite_placeholder(self, tmp_path, fake_provision):
         """Issue #358 regression: the leaf must be a real SQLite DB, never a
         placeholder."""
         palace_root = tmp_path / "p" / ".mempalace" / "palace"
         palace_root.mkdir(parents=True)
-        ensure_standard_collections(profile="p", data_dir=str(palace_root))
+        ap.ensure_standard_collections(profile="p", data_dir=str(palace_root))
         leaf = palace_root / "chroma.sqlite3"
         assert ps.classify(leaf=leaf).state is ps.StoreState.HEALTHY
         assert leaf.read_bytes()[:16] == SQLITE_MAGIC
@@ -261,6 +366,7 @@ class TestFreshBootstrap:
         """Root-cause invariant for #369: the bootstrap resolves the *palace
         root* (a directory), so the backend creates the file *inside* it — never
         the file path passed to makedirs (which is what produced the dir-as-DB).
+        Pure path logic — no backend required.
         """
         palace_root = tmp_path / "prof" / ".mempalace" / "palace"
         palace_root.mkdir(parents=True)
@@ -269,12 +375,12 @@ class TestFreshBootstrap:
             f"resolve_palace_path returned the FILE: {resolved}"
         )
 
-    def test_bootstrap_is_idempotent(self, tmp_path):
+    def test_bootstrap_is_idempotent(self, tmp_path, fake_provision):
         """Running bootstrap twice must not break the store (get-or-create)."""
         palace_root = tmp_path / "profiles" / "idem" / ".mempalace" / "palace"
         palace_root.mkdir(parents=True)
         for _ in range(2):
-            ensure_standard_collections(profile="idem", data_dir=str(palace_root))
+            ap.ensure_standard_collections(profile="idem", data_dir=str(palace_root))
         leaf = palace_root / "chroma.sqlite3"
         assert leaf.is_file()
         assert _is_sqlite_file(leaf)
@@ -288,12 +394,72 @@ class TestFreshBootstrap:
 class TestVerify:
     def test_verify_reports_collections(self, tmp_path):
         leaf = _make_real_db(_leaf(tmp_path).parent)
-        leaf.parent.mkdir(parents=True, exist_ok=True)
-        import chromadb
-
-        client = chromadb.PersistentClient(path=str(leaf.parent))
-        for name in ["memchorus_drawers", "memchorus_closets"]:
-            client.get_or_create_collection(name)
         v = ps.verify(leaf=leaf)
         assert v.state is ps.StoreState.HEALTHY
         assert "memchorus_drawers" in v.collections
+
+
+# ---------------------------------------------------------------------------
+# Real-backend coverage (local dev only — CI does not bundle mempalace)
+# ---------------------------------------------------------------------------
+def _backend_available() -> bool:
+    try:
+        import chromadb  # noqa: F401
+        import mempalace  # noqa: F401  # type: ignore[import-not-found]
+        return True
+    except ImportError:
+        return False
+
+
+requires_backend = pytest.mark.skipif(
+    not _backend_available(),
+    reason="mempalace/chromadb backend not installed in this interpreter",
+)
+
+
+@requires_backend
+class TestFreshBootstrapRealBackend:
+    """Exercise the *real* provisioning path end-to-end (chromadb PersistentClient).
+
+    Skipped in CI (backend not bundled); runs in local dev interpreters that
+    carry mempalace + chromadb.
+    """
+
+    def test_real_bootstrap_leaf_is_file_with_standard_set(self, tmp_path):
+        from memchorus.auto_provision import ensure_standard_collections
+
+        palace_root = tmp_path / "profiles" / "fresh" / ".mempalace" / "palace"
+        palace_root.mkdir(parents=True)
+        ensured, counts, backend = ensure_standard_collections(
+            profile="fresh", data_dir=str(palace_root)
+        )
+        assert backend == "chroma"
+        leaf = palace_root / "chroma.sqlite3"
+        assert leaf.is_file(), f"leaf is not a file (dir-as-DB): {leaf}"
+        assert _is_sqlite_file(leaf)
+        assert STANDARD_SET <= set(_collection_names(leaf))
+        assert ps.classify(leaf=leaf).state is ps.StoreState.HEALTHY
+
+    def test_real_heal_preserves_chromadb_documents(self, tmp_path):
+        """End-to-end #369: dir-as-DB with real documents → promote → read back."""
+        import chromadb
+
+        from memchorus.auto_provision import ensure_standard_collections  # noqa: F401
+
+        leaf = _leaf(tmp_path)
+        leaf.mkdir(parents=True)
+        client = chromadb.PersistentClient(path=str(leaf))
+        col = client.get_or_create_collection("memchorus_drawers")
+        col.add(ids=["d1"], documents=["hello world"])
+        client.close()  # type: ignore[attr-defined]  # not in chromadb 1.5.x stubs
+        assert leaf.is_dir()
+
+        r = ps.heal(dry_run=False, leaf=leaf)
+        assert r.ok
+        assert leaf.is_file()
+
+        reopened = chromadb.PersistentClient(path=str(leaf.parent))
+        c2 = reopened.get_collection("memchorus_drawers")
+        assert c2.count() == 1
+        assert c2.get(ids=["d1"])["documents"] == ["hello world"]
+        reopened.close()  # type: ignore[attr-defined]
