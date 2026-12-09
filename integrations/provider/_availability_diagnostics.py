@@ -106,7 +106,17 @@ def _version_comparable(expected_version: Optional[str]) -> Optional[str]:
     try:
         from packaging.version import Version
     except ImportError:
-        return None
+        # `packaging` is a declared core dependency (pyproject.toml). Its absence
+        # means the version-compatibility gate could not run, so the provider is
+        # NOT verified as compatible — name it rather than silently reporting
+        # available (the exact "check the credentials" ambiguity GH-284 Scope-2
+        # removed). See t_e9c689b2.
+        return (
+            "version-gate dependency missing: `packaging` is a declared core "
+            "dependency of memchorus but could not be imported on this host, "
+            "so the SDK/provider version compatibility could not be verified"
+            " — Fix: " + _CANONICAL_INSTALL + "."
+        )
     try:
         if Version(installed.strip()) != Version(expected_version.strip()):
             return (

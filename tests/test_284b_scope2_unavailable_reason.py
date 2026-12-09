@@ -153,6 +153,39 @@ class TestVersionMismatch:
         assert "__version__" in result
 
 
+class TestVersionGateDependency:
+    """When `packaging` (a declared core dependency) is absent, the
+    version-compatibility gate cannot run. The diagnostic must name it and give
+    a concrete remediation rather than silently reporting the provider
+    available — the exact ambiguity GH-284 Scope-2 removed. See t_e9c689b2."""
+
+    @pytest.fixture
+    def blocked_packaging(self):
+        """Make ``from packaging.version import Version`` raise ImportError —
+        the same sys.modules-sentinel technique as the ``blocked_import``
+        fixture above, applied to the ``packaging`` core dependency."""
+        saved_pkg = sys.modules.get("packaging")
+        saved_pkgv = sys.modules.get("packaging.version")
+        sys.modules["packaging"] = None  # type: ignore[reportArgumentType]
+        sys.modules["packaging.version"] = None  # type: ignore[reportArgumentType]
+        yield
+        if saved_pkg is not None:
+            sys.modules["packaging"] = saved_pkg
+        else:
+            sys.modules.pop("packaging", None)
+        if saved_pkgv is not None:
+            sys.modules["packaging.version"] = saved_pkgv
+        else:
+            sys.modules.pop("packaging.version", None)
+
+    def test_missing_packaging_named(self, tmp_path, blocked_packaging):
+        home = _make_hermes_home(tmp_path)
+        result = unavailable_reason(hermes_home=str(home), expected_version="2.0.80")
+        assert result is not None
+        assert "packaging" in result.lower()
+        assert "Fix:" in result
+
+
 class TestStalePluginDir:
     """A broken symlink at plugins/memchorus/ must be named."""
 
