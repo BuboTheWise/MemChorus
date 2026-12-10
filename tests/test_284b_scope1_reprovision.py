@@ -206,6 +206,23 @@ class TestPostSetup:
 
 # ── 3. B1 fixture — first turn shows the orientation header ──────────────
 class TestB1FirstTurnOrientation:
+    @pytest.fixture(autouse=True)
+    def _hermetic_no_store_home(self, tmp_path, monkeypatch):
+        """Isolate store-state reads to a fresh, empty home (issue #374).
+
+        ``classify_store_state()`` reads the state inventory from
+        ``$HERMES_HOME``/``$HOME``.  conftest redirects both to a *shared*
+        test root, so any other test that bootstraps MemChorus state into that
+        root flips this cold-provider test's store-less fallback line from
+        ``degraded`` to ``Store state: ...`` — an order-dependent,
+        suite-pollution failure (passes isolated, fails under shuffled order).
+        Pointing the home at a fresh, empty per-test dir makes the store-less
+        rendering deterministic and order-independent.
+        """
+        monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+        monkeypatch.setenv("HOME", str(tmp_path))
+        monkeypatch.setenv("USERPROFILE", str(tmp_path))
+
     def _cold_provider(self):
         """A provider that cannot reach any store (fresh host, offline)."""
         return MemChorusMemoryProvider(orchestrator=None)

@@ -20,7 +20,17 @@ class ProfileBackedOrchestrator:
     def create_orchestrator(self):
         config = {
             "default_source": "hermes_default",
-            "hermes_default_config": {"memory_dir": self.memory_dir},
+            # Pin the recall floor explicitly (precedence #1 in
+            # HermesDefaultMemorySource._effective_min_score). Without this,
+            # the floor silently falls through to the auto-tuned
+            # CalibrationEngine value persisted in the shared HERMES_HOME, so a
+            # calibration test running earlier in the same xdist worker raises
+            # the floor above this suite's match score and drops otherwise-valid
+            # results (order-dependent pollution, issue #374 class D).
+            "hermes_default_config": {
+                "memory_dir": self.memory_dir,
+                "min_recall_score": 0.5,
+            },
             "mempalace_config": {"skip_mcp": True},
         }
         orch = MemoryOrchestrator(config)

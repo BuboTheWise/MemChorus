@@ -163,6 +163,29 @@ def _install_test_home_isolation():
 _install_test_home_isolation()
 
 
+# ── Issue #374: entry-point PATH guarantee ─────────────────────────────
+# Several suites invoke MemChorus console scripts by bare name (e.g.
+# ``memchorus-recalibrate``). Those resolve through the *child* process's
+# PATH, which inherits the parent's. Guarantee the running interpreter's own
+# bin dir — where that interpreter's pip entry points are installed — is on
+# PATH, regardless of how pytest was launched. Without this, bare-name CLI
+# tests fail with FileNotFoundError (``memchorus-recalibrate`` not found)
+# whenever the venv bin is not already on PATH: an environment-dependent
+# failure class that is order-independent and invisible to a run where the
+# shell happened to activate the venv first.
+def _ensure_entrypoint_path():
+    import sys as _sys
+    _bin = os.path.dirname(_sys.executable)
+    if not _bin:
+        return
+    _parts = os.environ.get("PATH", "").split(os.pathsep)
+    if _bin not in _parts:
+        os.environ["PATH"] = _bin + os.pathsep + os.environ.get("PATH", "")
+
+
+_ensure_entrypoint_path()
+
+
 # ── IMPL #168: selective recall-battery invocation ─────────────────────
 # The recall-quality battery (tests/test_recall_battery.py) carries the
 # `recall_battery` marker. It is OPT-IN: fast unit runs deselect it by default

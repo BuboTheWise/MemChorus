@@ -35,6 +35,19 @@ import json
 from contextlib import contextmanager
 from unittest import mock
 
+import pytest
+
+# IMPL #204 / issue #374: this suite drives the *live* MCP transport and
+# hard-imports the optional `mcp` dependency (installed via `memchorus[mcp]`).
+# In interpreters without `mcp` (e.g. a minimal test interpreter) the import
+# below would raise at *collection* time and surface as a module-level ERROR
+# rather than a test result. importorskip turns that into a clean, documented
+# SKIP — a live-infra / optional-dep residual, not a suite failure.
+pytest.importorskip(
+    "mcp.client.stdio",
+    reason="optional dep `mcp` (memchorus[mcp]) not installed — live MCP suite skipped",
+)
+
 # The worker resolves `StdioServerParameters` / `stdio_client` / `ClientSession`
 # via a LAZY `from mcp.client... import ...` inside `_worker()` (see docstring),
 # so we import the two real modules here and patch them — the worker then picks
