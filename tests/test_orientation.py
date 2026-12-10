@@ -594,6 +594,15 @@ class TestClearProjectBothKeyShapes(unittest.TestCase):
     def test_single_clear_project_invalidates_both_branches(self):
         import memchorus.orientation as _mod
 
+        # Per-test isolation (issue #374): the cache is a module-level global
+        # shared by every test in this worker. Start from a clean slate so the
+        # absolute "len == 0" assertion below is sound — a sibling test that
+        # populated the cache under a different project (and is keyed so this
+        # test's clear_project("test-project") cannot reach it) would otherwise
+        # leave an entry and fail this test in a purely order-dependent way.
+        # (The test's own finally-block already clears on the way out.)
+        _mod._cache.clear()
+
         # Deterministic resolved project for the callers to pass to clear_project.
         ws = "/tmp/fix-3/test-project"
         resolved = os.path.basename(os.path.normpath(ws))  # "test-project"
