@@ -35,8 +35,9 @@ home path (``/home/<user>/...``) and e-mail handles — is a HARD failure.
     cthugha       standalone agent-name token     typically a profile-name test fixture / OPSEC self-assertion
     bubo_dot      bubo.<word>                     handle-adjacent fixture string
 
-  The two legitimate synthetic test-fixture absolute paths in the tree are
-  allowlisted below (``--list-allow`` dumps the full set). Everything outside the
+  The legitimate synthetic sites in the tree (assertion needles that must
+  literally appear in test source, and self-referential docs) are allowlisted
+  below (``--list-allow`` dumps the full set). Everything outside the
   allowlist that matches a HARD pattern fails the gate.
 
 Pass rule
@@ -118,10 +119,6 @@ SKIP_DIR_NAMES = {".git", ".venv", "venv", "node_modules", "__pycache__", "dist"
 # auditable. Every added entry should be a genuine synthetic/fixture use, never a
 # real operator path that "conveniently" matched.
 ALLOW: List[Tuple[str, str, str]] = [
-    ("src/tests/test_behavioral_trigger_regression.py", "abs_home",
-     "synthetic traceback example (/home/user/.local/...) — a placeholder path, not operator PII"),
-    ("tests/test_project_record_schema.py", "abs_home",
-     "synthetic doc-path fixture (/home/x.md) — exercises absolute-path validation, not a real location"),
     # The header-leak test (test_header_line_never_leaks_pii_or_local_paths) ASSERTS the
     # ABSENCE of these PII patterns — the needle strings ("bubo@", "@gmail.com") must
     # literally appear in the assertion source or the test has nothing to check for.
@@ -132,32 +129,22 @@ ALLOW: List[Tuple[str, str, str]] = [
      "test asserts ABSENCE of this PII pattern; the needle string is intentionally present in the assertion source"),
     ("tests/test_corpus_balancer_headers.py", "at_gmail",
      "test asserts ABSENCE of this PII pattern; the needle string is intentionally present in the assertion source"),
-    # Documentation placeholders — install/example paths use the generic ``/home/user`` and
-    # ``/home/x`` as *any-user* stand-ins (the README even shows ``/home/user/.hermes/...``
-    # as a copy-paste command shape). These are not a specific operator's machine. The real
-    # leak class remains gated: any *other* ``/home/<name>`` (e.g. the incident's
-    # ``/home/bubo``) is NOT in this allowlist and still fails the gate.
-    ("README.md", "abs_home",
-     "install-doc example commands use the generic ``/home/user`` placeholder, not an operator path"),
+    # Documentation that names the patterns the gate catches (self-referential docs).
     ("README.md", "at_gmail", "names the pattern the gate catches (self-referential doc)"),
     ("README.md", "bubo_at", "names the pattern the gate catches (self-referential doc)"),
     ("README.md", "at_bubo", "names the pattern the gate catches (self-referential doc)"),
     ("CHANGELOG.md", "at_gmail", "names the pattern the gate catches (self-referential doc)"),
     ("CHANGELOG.md", "bubo_at", "names the pattern the gate catches (self-referential doc)"),
     ("CHANGELOG.md", "at_bubo", "names the pattern the gate catches (self-referential doc)"),
-    ("docs/REQUIREMENTS.md", "abs_home",
-     "--palace /home/x/... example — x is a placeholder username, not operator PII"),
-    # Issue #284 scope-2 contract test: the symlink/stale-plugin fixtures point the
-    # plugin dir at a synthetic /home/someuser/... (a placeholder any-user, not an
-    # operator's machine) so the diagnostic is forced to name a path, and the
-    # TestNoHomeLeak helper ASSERTS the ABSENCE of the "bubo@" needle — that string
-    # must literally appear in the assertion source or the test has nothing to check.
-    ("tests/test_284b_scope2_unavailable_reason.py", "abs_home",
-     "synthetic symlink fixture (/home/someuser/...) — placeholder any-user, not operator PII"),
+    # Issue #284 scope-2 contract test: the TestNoHomeLeak helper ASSERTS the
+    # ABSENCE of the "bubo@" needle — that string must literally appear in the
+    # assertion source or the test has nothing to check. (The fixture paths in
+    # this file are derived from Path.home() at runtime, so they never appear
+    # as literal /home/<user> text in the source.)
     ("tests/test_284b_scope2_unavailable_reason.py", "bubo_at",
      'test asserts ABSENCE of the "bubo@" needle; the string is intentionally present in the assertion source'),
     # The gate script itself: it must NAME its pattern catalog and its own allow-reasons
-    # (bubo@, @bubo, @gmail, cthugha, /home/user, the file paths in ALLOW) to describe what
+    # (bubo@, @bubo, @gmail, cthugha, the file paths in ALLOW) to describe what
     # it searches for. Allowing its self-references is not a leak — it is the tool talking
     # about its own rules. (A leak is a code/data path that *points* at an operator machine;
     # a tool documenting that class is not one.)

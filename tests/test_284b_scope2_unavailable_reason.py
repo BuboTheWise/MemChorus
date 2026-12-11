@@ -202,12 +202,14 @@ class TestStalePluginDir:
     def test_broken_symlink_no_home_leak(self, tmp_path):
         plugins_dir = tmp_path / "plugins"
         plugins_dir.mkdir(parents=True, exist_ok=True)
-        os.symlink("/home/someuser/old-copy", str(plugins_dir / "memchorus"))
+        # Target derived from the live home dir (never a literal /home/<user>) so the
+        # no-home-leak assertion is machine-independent.
+        os.symlink(str(Path.home() / "old-copy"), str(plugins_dir / "memchorus"))
 
         result = unavailable_reason(hermes_home=str(tmp_path))
         assert result is not None
         assert result.startswith("stale-plugin-dir")
-        assert "/home/someuser" not in result, f"home path leaked: {result}"
+        assert str(Path.home()) not in result, f"home path leaked: {result}"
 
 
 class TestStorePath:
@@ -258,7 +260,7 @@ class TestNoHomeLeak:
     def test_stale_plugin_case(self, tmp_path):
         tmp2 = tmp_path / "stale"
         (tmp2 / "plugins").mkdir(parents=True, exist_ok=True)
-        os.symlink("/home/someuser/old", str(tmp2 / "plugins" / "memchorus"))
+        os.symlink(str(Path.home() / "old"), str(tmp2 / "plugins" / "memchorus"))
         self._check_no_home(unavailable_reason(hermes_home=str(tmp2)))
 
 

@@ -368,7 +368,7 @@ Install mempalace-server in the Hermes virtual environment, then create a separa
 MemPalace database per profile so memory does not leak between agents.
 
 Steps:
-1. /home/user/.hermes/hermes-agent/venv/bin/pip install mempalace>=3.7.0
+1. ~/.hermes/hermes-agent/venv/bin/pip install mempalace>=3.7.0
 2. For each profile (at minimum "default" and any named profiles):
 
      mkdir -p ~/.hermes/profiles/<PROFILE>/.mempalace/palace
@@ -378,7 +378,7 @@ Steps:
 
      mcp_servers:
        mempalace:
-         command: /home/user/.hermes/hermes-agent/venv/bin/python3
+         command: ~/.hermes/hermes-agent/venv/bin/python3
          args: ["-m", "mempalace.mcp_server"]
          env:
            MEMPALACE_PALACE_PATH: ~/.hermes/profiles/<PROFILE>/.mempalace/palace
@@ -405,7 +405,7 @@ environment with live MCP support and run verification.
 Steps:
 1. Install from the pushed commit (not local source):
 
-     /home/user/.hermes/hermes-agent/venv/bin/pip install 'memchorus[mcp] @ git+https://github.com/BuboTheWise/MemChorus.git@master'
+     ~/.hermes/hermes-agent/venv/bin/pip install 'memchorus[mcp] @ git+https://github.com/BuboTheWise/MemChorus.git@master'
 
 2. Bootstrap the routing config:
 
@@ -417,7 +417,7 @@ Steps:
 
 3. Verify the import works:
 
-     /home/user/.hermes/hermes-agent/venv/bin/python -c "
+     ~/.hermes/hermes-agent/venv/bin/python -c "
      from memchorus.orchestrator import MemoryOrchestrator
      from memchorus.mempalace_memory_source import MemPalaceMemorySource
      orch = MemoryOrchestrator()
@@ -430,7 +430,7 @@ Steps:
 
 4. Run the test suite to confirm installation health:
 
-     /home/user/.hermes/hermes-agent/venv/bin/python -c "import memchorus; print(f'MemChorus {memchorus.__version__} OK')"
+     ~/.hermes/hermes-agent/venv/bin/python -c "import memchorus; print(f'MemChorus {memchorus.__version__} OK')"
 
 Key rules:
 - NEVER use pip install -e . in production — that creates non-reproducible paths.
@@ -451,7 +451,7 @@ pip install 'memchorus @ git+https://github.com/BuboTheWise/MemChorus.git@master
 For Hermes agents running under PEP 668 (externally-managed environments), use the virtual environment Python directly:
 
 ```bash
-/home/user/.hermes/hermes-agent/venv/bin/pip install 'memchorus @ git+https://github.com/BuboTheWise/MemChorus.git@master'
+~/.hermes/hermes-agent/venv/bin/pip install 'memchorus @ git+https://github.com/BuboTheWise/MemChorus.git@master'
 ```
 
 **Do not use editable installs (`pip install -e .`) in production or shared environments.** Editable links create local path dependencies that break deployment reproducibility. Only use editable mode during active development of the MemChorus package itself.
@@ -591,7 +591,7 @@ for r in results:
 When MemChorus is enabled as a Hermes plugin (`hermes_mcp_memchorus`), the orchestrator auto-registers `hermes_default`. If live MCP tools are reachable, `mempalace` joins automatically — no manual wiring needed. Install via:
 
 ```bash
-/home/user/.hermes/hermes-agent/venv/bin/python3 -c "
+~/.hermes/hermes-agent/venv/bin/python3 -c "
 import importlib; spec = importlib.util.find_spec('memchorus.hooks')
 if spec: print('Module memchorus.hooks found OK')
 "

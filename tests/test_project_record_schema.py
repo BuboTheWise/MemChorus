@@ -146,7 +146,7 @@ def test_valid_standard_passes():
 
 @pytest.mark.parametrize("bad_standard", [
     {"skill": "Development-Process", "doc_path": "a.md"},   # skill must be lower slug
-    {"skill": "development-process", "doc_path": "/home/x.md"},  # abs path
+    {"skill": "development-process", "doc_path": "/tmp/x.md"},  # abs path
     {"skill": "development-process", "doc_path": "~/x.md"},      # home abs
     {"skill": "development-process", "doc_path": "a.md", "gist": "z" * 200},
     {"skill": "development-process", "doc_path": "a.md", "topics": ["a"] * 7},

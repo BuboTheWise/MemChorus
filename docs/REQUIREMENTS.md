@@ -145,7 +145,7 @@ All components should include:
 4. Default                    → ~/.mempalace/palace
 ```
 
-The **palace directory** is the directory *containing* `chroma.sqlite3`. If `--palace /home/x/.hermes/profiles/<profile-a>/.mempalace`, the reader opens `/home/x/.hermes/profiles/<profile-a>/.mempalace/chroma.sqlite3`.
+The **palace directory** is the directory *containing* `chroma.sqlite3`. If `--palace ~/.hermes/profiles/<profile-a>/.mempalace`, the reader opens `~/.hermes/profiles/<profile-a>/.mempalace/chroma.sqlite3`.
 
 **Known discrepancy (RESOLVED 2026-09-02 in v2.0.27 — the table below is historical, kept as the bug anatomy):**
 
