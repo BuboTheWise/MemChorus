@@ -218,10 +218,19 @@ class TestB1FirstTurnOrientation:
         suite-pollution failure (passes isolated, fails under shuffled order).
         Pointing the home at a fresh, empty per-test dir makes the store-less
         rendering deterministic and order-independent.
+
+        Also clears the orientation cache (issue #376 / t_0f144dfc): the
+        process-wide ``_CacheRegistry`` in ``orientation.py`` retains stale
+        hits across tests (TTL 60 s), so a test that runs
+        ``orientation_search()`` first poisons a later cold-provider test's
+        ``_live_hits()`` short-circuit, flipping the rendered block from
+        ``degraded`` to a live-store line.
         """
         monkeypatch.setenv("HERMES_HOME", str(tmp_path))
         monkeypatch.setenv("HOME", str(tmp_path))
         monkeypatch.setenv("USERPROFILE", str(tmp_path))
+        from memchorus.orientation import clear_orientation_cache
+        clear_orientation_cache()
 
     def _cold_provider(self):
         """A provider that cannot reach any store (fresh host, offline)."""

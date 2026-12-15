@@ -135,11 +135,13 @@ class TestSaveStampsProjectMark:
     ):
         """With a resolvable slug, save() forwards project=<slug> to add_drawer."""
         src = self._make_source(tmp_path)
-        # Fake a resolvable slug by stubbing the resolver.
+        # Fake a resolvable slug.  Patch at the _active_slug seam rather than
+        # on orientation_mod._resolve_project: the latter depends on module
+        # identity (PEP 562 __getattr__ in memchorus/__init__.py may resolve
+        # a different object under xdist), while _active_slug is the exact
+        # method save() calls.
         fake_slug = "active-project"
-        monkeypatch.setattr(
-            orientation_mod, "_resolve_project", lambda env_task: fake_slug
-        )
+        monkeypatch.setattr(src, "_active_slug", lambda: fake_slug)
         # Mock the client so add_drawer is captured, not executed.
         captured: dict = {}
 
@@ -164,7 +166,9 @@ class TestSaveStampsProjectMark:
         (generic drawers stay unmarked, so they can also be bound-by-wing or
         bound-by-key-prefix)."""
         src = self._make_source(tmp_path)
-        monkeypatch.setattr(orientation_mod, "_resolve_project", lambda env_task: None)
+        # Patch _active_slug directly (immune to PEP 562 module-identity
+        # mismatches under xdist) rather than orientation_mod._resolve_project.
+        monkeypatch.setattr(src, "_active_slug", lambda: None)
         captured: dict = {}
 
         def _rec_add_drawer(**kwargs: Any):
@@ -209,10 +213,10 @@ class TestSearchEmitsProjectMark:
         """
         src = self._make_source(tmp_path)
         # Stub the resolver so the value saved via save() carries the mark.
+        # Patch at the _active_slug seam (immune to PEP 562 module-identity
+        # mismatches) rather than orientation_mod._resolve_project.
         fake_slug = "active-project"
-        monkeypatch.setattr(
-            orientation_mod, "_resolve_project", lambda env_task: fake_slug
-        )
+        monkeypatch.setattr(src, "_active_slug", lambda: fake_slug)
         # Save a memory; its value includes the slug tag (what save() would
         # have forwarded to MCP, mirrored locally so search can surface it).
         # Under the MCP-off regime the "value" is the source of truth in the

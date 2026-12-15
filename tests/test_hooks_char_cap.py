@@ -177,6 +177,21 @@ class TestFormatContextBlock(unittest.TestCase):
 class TestIntegrationThirtyItems(unittest.TestCase):
     """Integration test: 30-item query returns properly capped recall block."""
 
+    def setUp(self):
+        # GH-141 suppression window is process-wide (LRU, TTL 180 s).  A
+        # sibling test that renders 30 items marks 5 entries in the window;
+        # if those entries share keys with *this* test's items, the victim
+        # sees them suppressed ("↳ shown earlier") and the bold-count
+        # assertion flips.  Clear the window before every test so each
+        # render starts from a clean slate (same pattern as
+        # test_cross_turn_suppression.py and 6 other test files).
+        from memchorus.hooks import _clear_suppression_windows
+        _clear_suppression_windows()
+
+    def tearDown(self):
+        from memchorus.hooks import _clear_suppression_windows
+        _clear_suppression_windows()
+
     @staticmethod
     def _make_item(idx: int, score: float) -> dict:
         content = f"Content for item {idx} — " + "word " * 20  # ~100 chars each
