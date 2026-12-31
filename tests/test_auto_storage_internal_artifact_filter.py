@@ -38,6 +38,28 @@ class TestInternalArtifactRawJson:
         raw = '{"text": "{\"success\": true}", "content": "data"}'
         assert _is_internal_artifact(raw) is True
 
+    def test_rejects_skill_view_tool_result_envelope(self):
+        # GH repro: learning-182c15a743dc3cef was auto-stored as a raw skill_view
+        # JSON dump (~76KB config dump) instead of a distilled memory. The
+        # skill-registry envelope shape must be rejected as an internal artifact.
+        raw = (
+            '{"success": true, "name": "team-dev-process", '
+            '"description": "Use for team dev tasks", '
+            '"content": "---\\nname: team-dev-process", '
+            '"path": "aedifico/team-dev-process/SKILL.md", '
+            '"skill_dir": "skills/aedifico/team-dev-process", '
+            '"readiness_status": "available", "setup_needed": false}'
+        )
+        assert _is_internal_artifact(raw) is True
+
+    def test_rejects_skill_view_envelope_with_only_readiness_status(self):
+        raw = '{"name": "pdf", "content": "x", "readiness_status": "missing"}'
+        assert _is_internal_artifact(raw) is True
+
+    def test_rejects_tool_result_with_usage_hint(self):
+        raw = '{"success": true, "usage_hint": "call again with file_path"}'
+        assert _is_internal_artifact(raw) is True
+
 
 class TestInternalArtifactRecursiveIntrospection:
     """Reject content that appears to be a dump of MemChorus's own search results."""
