@@ -60,6 +60,9 @@ Last audited: 2026-09-02 against commit `604a656` (origin/master, v2.0.27).
   - Retrieval LRU cache (`_retrieve_cache`) minimizes repeated lookups within a session
   - Pre-decision recall results inject inline as memory blocks into LLM context
 
+- [ ] **Forced classification on the save path (gap, 2026-12-30):** the significance category that drives wing/room routing is currently keyword-scanned (heuristic + DEFAULT fallback) and is model-discretionary at the margin; the involuntary principle requires it to be plugin-determined and verified. See `docs/SPEC.md` "Triggered Behavior, Not Passive Storage" leak note.
+- [ ] **Recurrence-detection / selection metric (gap, 2026-12-30):** selection ("did the *right* memory surface so the same topic is not re-asked across sessions?") is a distinct property from retrieval accuracy and is currently unmeasured. This is the success metric the design exists to optimize.
+
 ### Hermes Default Memory Source
 - [x] Integration with local curated memory files (MEMORY.md, USER.md)
 - [x] Local file-based storage using JSON serialization
@@ -227,7 +230,7 @@ As of 2026-09-02 (commit `604a656`, v2.0.27):
 |----------|-----------------|-------|
 | Core Interface | 5/5 complete | MemorySource ABC fully implemented |
 | Feedback Loops | 0/5 declarative-YAML pending | YAML schema, loader, directory, validation, injection — all spec-drafted, **verified absent from `src/`**; live successor is the correction-queue system (`feedback_loop.py`, GH#101, `[[FEEDBACK CORRECTION]]` blocks) |
-| Behavioral Enforcement | 3/3 complete | B-1 pre-decision recall + post-action storage both wired through plugin hooks |
+| Behavioral Enforcement | 3/5 (3 boundaries complete; 2 gaps open) | B-1 pre-decision recall + post-action storage both wired through plugin hooks; gaps: forced classification on save path, recurrence-detection/selection metric (audit 2026-12-30) |
 | Hermes Default Source | 4/4 complete | JSON-backed, configurable, graceful degradation |
 | MemPalace Source | 4/4 complete | Live MCP integration (not simulated) + v2.0.27 path-alignment guard (PR #157) |
 | Orchestrator | 7/7 complete | Source management, priority routing, caching, enforcement |
@@ -237,4 +240,4 @@ As of 2026-09-02 (commit `604a656`, v2.0.27):
 | Quality Assurance | 4/4 complete | ~114 test modules incl. E2E path-alignment + robustness suites |
 | Constraints | 6/6 complete | Install docs now in README "Agent Quick Start" (audit 2026-09-02); **OTel packaging gap closed — declared in `pyproject.toml`, doctor `--deps-check` gate, #169** |
 
-**Bottom line:** The core behavioral enforcement loop is functional and the reader/writer path contract (MemPalace #2404 class) is shipped in code (v2.0.27) with regression tests, README alignment, and an upstream P1 issue. One live code-level item remains open: the **declarative feedback-loop YAML surface** — spec target only, live behavior covered by the correction-queue system. (The former OTel/shared-venv packaging gap is now **closed in #169** — the OTel runtime is a declared core dependency and `memchorus-doctor --deps-check` is the regression gate.) Remaining aspirational gaps are unchanged: performance benchmark suite, memory consolidation/promotion between sources, version negotiation, and the loader validation pipeline.
+**Bottom line:** The core behavioral enforcement loop is functional and the reader/writer path contract (MemPalace #2404 class) is shipped in code (v2.0.27) with regression tests, README alignment, and an upstream P1 issue. One live code-level item remains open: the **declarative feedback-loop YAML surface** — spec target only, live behavior covered by the correction-queue system. (The former OTel/shared-venv packaging gap is now **closed in #169** — the OTel runtime is a declared core dependency and `memchorus-doctor --deps-check` is the regression gate.) Remaining aspirational gaps are unchanged: performance benchmark suite, memory consolidation/promotion between sources, version negotiation, and the loader validation pipeline. **New open items (audit 2026-12-30):** forced classification on the save path and a recurrence-detection/selection metric — both tracked in the Behavioral Enforcement section above and named in the `docs/SPEC.md` Triggered Behavior leak note.

@@ -43,6 +43,13 @@ The core questions MemChorus continuously answers are:
 2. **Post-action storage happens automatically:** Learnings, mistakes, and significant outcomes are captured immediately rather than relying on the agent remembering to save later
 3. **Continuously present in reasoning loops:** Memories remain active participants during ongoing work, not passive archives sitting behind a manual query tool
 
+**Where the principle binds — and where it leaks (audit 2026-12-30):**
+The three guarantees above force the two *boundaries* of the loop: recall fires before a decision, storage fires after an action. They do not force the two steps *between* the boundaries — that is the principle's missing half, and where involuntary enforcement currently leaks:
+- **Resolution (recall → evidence):** a recalled item arrives as a pointer; resolving it to verifiable evidence is discretionary — the agent is handed a warning string, not a resolved value. Per this section's own rule (hooks must be *automatically invoked*, not merely available), resolution must be forced at recall time, not hoped for downstream.
+- **Classification (save → category/wing):** the routing contract (`_resolve_wing(category)`) is deterministic *given* a category, but the spec never states whether that category is plugin-determined or model-chosen, nor that classification is a forced, verified step. Significance detection is keyword scanning (a heuristic with a DEFAULT fallback); the principle requires classification to be forced — plugin-determined and verified — so a saved item's destination is not model discretion.
+
+**Selection is a distinct, measured property from retrieval.** Retrieval answers "did memory surface at all?"; selection answers "did the *right* memory surface, so the same topic is not asked twice across sessions?" Recurrence detection — the same topic surfacing in two separate sessions — is the success metric this design exists to optimize, and it is currently unmeasured. Both gaps are tracked as open requirements in `docs/REQUIREMENTS.md` (Behavioral Enforcement section).
+
 ### Real-Time Integration
 - Memory checking should happen proactively before significant actions.
 - Important outcomes should be saved after actions.
