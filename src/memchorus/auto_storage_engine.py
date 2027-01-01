@@ -195,6 +195,14 @@ _INTERNAL_JSON_SIGNATURES: List[re.Pattern] = [
     re.compile(r'"tool_call_id"\s*:', re.I),
     re.compile(r'"session_meta"\s*:', re.I),
     re.compile(r'"total_count"\s*:.*"paths"\s*:', re.I),
+    # JSON shaped like a Hermes tool-result envelope (skill_view / skill_view file,
+    # and other skill-registry payloads). These are raw tool output, not a
+    # distilled memory — auto-storing them surfaces a config dump on retrieve.
+    re.compile(r'"skill_dir"\s*:', re.I),
+    re.compile(r'"readiness_status"\s*:', re.I),
+    re.compile(r'"usage_hint"\s*:', re.I),
+    re.compile(r'"related_skills"\s*:', re.I),
+    re.compile(r'"setup_needed"\s*:', re.I),
 ]
 
 _INTERNAL_TRUNCATION: re.Pattern = re.compile(
